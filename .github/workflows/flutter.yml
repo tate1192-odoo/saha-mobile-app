@@ -36,3 +36,10 @@ jobs:
 
       - name: Debug APK derlemesi
         run: flutter build apk --debug
+
+      - name: APK yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: saha-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 14
