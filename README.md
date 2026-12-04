@@ -43,5 +43,9 @@ Kimlik doğrulama Odoo oturumu üzerinden; token'lar sunucuda hash'lenerek sakla
 
 ## İlgili repolar
 
-- `tate1192/saha` — Odoo 19 modülleri
-- `tate1192/saha-mobile-pwa` — mevcut Expo/React Native istemci + PWA (mobil.truncservis.com)
+- `tate1192/saha` — Odoo 19 modülleri. Backend burası: `field_operation_mobile` modülü bu repoya
+  girecek, Flutter istemci onun uçlarına gidecek. Tek gerçek bağımlılık bu repo.
+- `tate1192/saha-mobile-pwa` — eski Expo/React Native istemci, şu an mobil.truncservis.com'da PWA
+  olarak canlı. Bu repoyla kod bağımlılığı yok: dosya, paket, API paylaşmıyor. Aynı işi yapan
+  önceki sürüm; giriş akışı ve çevrimdışı davranışı için davranış referansı. Flutter istemci
+  oturunca bu repo emekliye ayrılacak.
