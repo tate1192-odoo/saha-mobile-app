@@ -15,6 +15,10 @@
   sayfalanıyor, Odoo'nun `Z`'siz UTC tarihleri doğru okunuyor.
 - **iOS:** `CFBundleDisplayName` "Saha" ile eşitlendi; kurum içi düz HTTP Odoo
   sunucuları için ATS istisnası eklendi.
+- **Çakışma koruması:** iş/form yanıtlarındaki `write_date` saklanıp canlı
+  yazmalarda `X-Expected-Write-Date` olarak gönderiliyor; 409 `CONFLICT`
+  yanıtının `error.details`'i ayrıştırılıyor. `tate1192/saha#112` ile uçtan uca.
+- **CI:** `--enforce-lockfile`, `dart format` kapısı ve test kapsam raporu.
 - **Dokümantasyon:** README gerçek duruma çekildi.
 
 ## 1.0.0+1

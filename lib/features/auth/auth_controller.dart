@@ -206,11 +206,17 @@ class AuthController extends ChangeNotifier {
   );
 
   /// Saves the form, or parks it in the outbox when the phone has no signal.
+  ///
+  /// [expectedWriteDate] is only used for the live call. A queued replay
+  /// deliberately omits it: a 409 there would either drop the worker's data
+  /// or block the queue forever. Offline conflict resolution is a separate
+  /// feature; the queue keeps last-write-wins behaviour, unchanged.
   Future<FormSaveResult> saveForm(
     int formId,
     Map<String, dynamic> values,
-    List<Map<String, dynamic>>? lines,
-  ) async {
+    List<Map<String, dynamic>>? lines, {
+    String? expectedWriteDate,
+  }) async {
     try {
       final form = await _call(
         (session, api) => api.saveForm(
@@ -218,6 +224,7 @@ class AuthController extends ChangeNotifier {
           formId: formId,
           values: values,
           lines: lines,
+          expectedWriteDate: expectedWriteDate,
         ),
       );
       return FormSaveResult(form: form);
@@ -238,6 +245,7 @@ class AuthController extends ChangeNotifier {
     required String kind,
     required String name,
     required String imageBase64,
+    String? expectedWriteDate,
   }) async {
     try {
       await _call(
@@ -247,6 +255,7 @@ class AuthController extends ChangeNotifier {
           kind: kind,
           name: name,
           imageBase64: imageBase64,
+          expectedWriteDate: expectedWriteDate,
         ),
       );
       return true;
@@ -265,11 +274,17 @@ class AuthController extends ChangeNotifier {
   /// Returns null when the completion itself had to be queued. The queued
   /// save/signature before it are replayed first, so the server sees the
   /// signatures before completeForm checks them.
-  Future<FormDetail?> completeForm(int formId) async {
+  Future<FormDetail?> completeForm(
+    int formId, {
+    String? expectedWriteDate,
+  }) async {
     try {
       return await _call(
-        (session, api) =>
-            api.completeForm(token: session.accessToken, formId: formId),
+        (session, api) => api.completeForm(
+          token: session.accessToken,
+          formId: formId,
+          expectedWriteDate: expectedWriteDate,
+        ),
       );
     } on ApiException catch (caught) {
       if (!caught.isOffline) rethrow;
@@ -299,6 +314,7 @@ class AuthController extends ChangeNotifier {
           token: session.accessToken,
           jobId: job.id,
           status: status,
+          expectedWriteDate: job.writeDate,
         ),
       );
       return StatusResult(job: updated);

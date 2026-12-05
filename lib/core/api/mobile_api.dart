@@ -7,11 +7,16 @@ import 'models.dart';
 
 /// A failed API call, already carrying the message to show to the user.
 class ApiException implements Exception {
-  ApiException(this.code, this.message, {this.status = 0});
+  ApiException(this.code, this.message, {this.status = 0, this.details});
 
   final String code;
   final String message;
   final int status;
+
+  /// Extra payload from `error.details`: on a conflict the server puts the
+  /// current record and its `write_date` here so the worker can be told what
+  /// changed instead of just "request failed".
+  final Map<String, dynamic>? details;
 
   @override
   String toString() => message;
@@ -27,6 +32,10 @@ class ApiException implements Exception {
   /// The server answered "no" but the reason can go away on its own: auth,
   /// request timeout or rate limiting. Keep the write and retry later.
   bool get isTransient => status == 401 || status == 408 || status == 429;
+
+  /// Optimistic-concurrency refusal: the office edited the record after the
+  /// worker loaded it. 409 is also used for closed jobs/forms, hence the code.
+  bool get isConflict => code == 'CONFLICT';
 }
 
 /// Every call the app makes against the Odoo module `field_operation_mobile`.
@@ -59,11 +68,16 @@ abstract class MobileApiBase {
   /// [clientRequestId] is the offline queue's idempotency key. It travels as
   /// `X-Client-Request-Id` so the server can recognise a replay of a write
   /// whose response was lost; it is null for writes made while online.
+  ///
+  /// [expectedWriteDate] is the `write_date` the worker's screen was loaded
+  /// with. The server answers 409 CONFLICT if the office edited the record
+  /// meanwhile. Offline replays deliberately leave it null (see README).
   Future<Job> updateJobStatus({
     required String token,
     required int jobId,
     required String status,
     String? clientRequestId,
+    String? expectedWriteDate,
   });
 
   Future<Job> jobDetail({required String token, required int jobId});
@@ -81,6 +95,7 @@ abstract class MobileApiBase {
     required Map<String, dynamic> values,
     List<Map<String, dynamic>>? lines,
     String? clientRequestId,
+    String? expectedWriteDate,
   });
 
   Future<void> signForm({
@@ -90,12 +105,14 @@ abstract class MobileApiBase {
     required String name,
     required String imageBase64,
     String? clientRequestId,
+    String? expectedWriteDate,
   });
 
   Future<FormDetail> completeForm({
     required String token,
     required int formId,
     String? clientRequestId,
+    String? expectedWriteDate,
   });
 
   Future<List<MapEntry<int, String>>> lookup({
@@ -239,6 +256,7 @@ class MobileApi implements MobileApiBase {
     required int jobId,
     required String status,
     String? clientRequestId,
+    String? expectedWriteDate,
   }) async {
     final data = await _send(
       'POST',
@@ -246,6 +264,7 @@ class MobileApi implements MobileApiBase {
       token: token,
       body: {'status': status},
       clientRequestId: clientRequestId,
+      expectedWriteDate: expectedWriteDate,
     );
     return Job.fromJson(data);
   }
@@ -284,6 +303,7 @@ class MobileApi implements MobileApiBase {
     required Map<String, dynamic> values,
     List<Map<String, dynamic>>? lines,
     String? clientRequestId,
+    String? expectedWriteDate,
   }) async {
     final data = await _send(
       'POST',
@@ -291,6 +311,7 @@ class MobileApi implements MobileApiBase {
       token: token,
       body: _saveBody(values, lines),
       clientRequestId: clientRequestId,
+      expectedWriteDate: expectedWriteDate,
     );
     return FormDetail.fromJson(data);
   }
@@ -303,6 +324,7 @@ class MobileApi implements MobileApiBase {
     required String name,
     required String imageBase64,
     String? clientRequestId,
+    String? expectedWriteDate,
   }) async {
     await _send(
       'POST',
@@ -310,6 +332,7 @@ class MobileApi implements MobileApiBase {
       token: token,
       body: {'kind': kind, 'name': name, 'image': imageBase64},
       clientRequestId: clientRequestId,
+      expectedWriteDate: expectedWriteDate,
     );
   }
 
@@ -318,12 +341,14 @@ class MobileApi implements MobileApiBase {
     required String token,
     required int formId,
     String? clientRequestId,
+    String? expectedWriteDate,
   }) async {
     final data = await _send(
       'POST',
       '/forms/$formId/complete',
       token: token,
       clientRequestId: clientRequestId,
+      expectedWriteDate: expectedWriteDate,
     );
     return FormDetail.fromJson(data);
   }
@@ -365,11 +390,15 @@ class MobileApi implements MobileApiBase {
     Map<String, dynamic>? body,
     Map<String, String>? query,
     String? clientRequestId,
+    String? expectedWriteDate,
   }) async {
     final uri = _uri(path).replace(queryParameters: query);
     final headers = _headers(token);
     if (clientRequestId != null && clientRequestId.isNotEmpty) {
       headers['X-Client-Request-Id'] = clientRequestId;
+    }
+    if (expectedWriteDate != null && expectedWriteDate.isNotEmpty) {
+      headers['X-Expected-Write-Date'] = expectedWriteDate;
     }
     late http.Response response;
     try {
@@ -424,6 +453,7 @@ class MobileApi implements MobileApiBase {
       error['code'] as String? ?? 'ERROR',
       error['message'] as String? ?? 'İstek başarısız oldu.',
       status: response.statusCode,
+      details: (error['details'] as Map?)?.cast<String, dynamic>(),
     );
   }
 }

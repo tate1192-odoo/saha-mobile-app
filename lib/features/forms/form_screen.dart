@@ -146,6 +146,7 @@ class _FormScreenState extends State<FormScreen> {
         widget.formId,
         _collectValues(),
         _form?.lines == null ? null : _lines,
+        expectedWriteDate: _form?.writeDate,
       );
       if (!mounted) return false;
       final form = result.form;
@@ -182,7 +183,10 @@ class _FormScreenState extends State<FormScreen> {
         return;
       }
       setState(() => _busy = true);
-      final form = await widget.auth.completeForm(widget.formId);
+      final form = await widget.auth.completeForm(
+        widget.formId,
+        expectedWriteDate: _form?.writeDate,
+      );
       if (!mounted) return;
       if (form == null) {
         _toast(
@@ -224,6 +228,7 @@ class _FormScreenState extends State<FormScreen> {
                 kind: kind,
                 name: name,
                 imageBase64: base64Encode(image),
+                expectedWriteDate: form.writeDate,
               );
               if (!context.mounted) return;
               Navigator.of(context).pop();

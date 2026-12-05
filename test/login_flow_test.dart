@@ -26,6 +26,9 @@ class FakeApi implements MobileApiBase {
   /// Last idempotency key seen on a write (from an outbox replay).
   String? lastClientRequestId;
 
+  /// Last optimistic-concurrency version seen on a live write.
+  String? lastExpectedWriteDate;
+
   /// Slows writes down so a concurrent-flush test can overlap two runs.
   Duration writeDelay = Duration.zero;
 
@@ -91,6 +94,7 @@ class FakeApi implements MobileApiBase {
             phone: '0212',
             address: 'Istanbul',
           ),
+          writeDate: '2026-12-05 09:00:00',
         ),
       ],
       total: 1,
@@ -104,9 +108,11 @@ class FakeApi implements MobileApiBase {
     required int jobId,
     required String status,
     String? clientRequestId,
+    String? expectedWriteDate,
   }) async {
     await _write();
     lastClientRequestId = clientRequestId;
+    lastExpectedWriteDate = expectedWriteDate;
     statusCalls += 1;
     return Job(
       id: jobId,
@@ -130,6 +136,7 @@ class FakeApi implements MobileApiBase {
       ),
       description: 'Klorlama yapilacak',
       serviceType: 'pest',
+      writeDate: '2026-12-05 09:00:00',
     );
   }
 
@@ -144,6 +151,7 @@ class FakeApi implements MobileApiBase {
       status: 'new',
       serviceType: '',
       signed: false,
+      writeDate: '2026-12-05 09:00:00',
     ),
   ];
 
@@ -160,9 +168,11 @@ class FakeApi implements MobileApiBase {
     required Map<String, dynamic> values,
     List<Map<String, dynamic>>? lines,
     String? clientRequestId,
+    String? expectedWriteDate,
   }) async {
     await _write();
     lastClientRequestId = clientRequestId;
+    lastExpectedWriteDate = expectedWriteDate;
     savedValues = values;
     return form;
   }
@@ -175,9 +185,11 @@ class FakeApi implements MobileApiBase {
     required String name,
     required String imageBase64,
     String? clientRequestId,
+    String? expectedWriteDate,
   }) async {
     await _write();
     lastClientRequestId = clientRequestId;
+    lastExpectedWriteDate = expectedWriteDate;
     signedKinds.add(kind);
   }
 
@@ -186,9 +198,11 @@ class FakeApi implements MobileApiBase {
     required String token,
     required int formId,
     String? clientRequestId,
+    String? expectedWriteDate,
   }) async {
     await _write();
     lastClientRequestId = clientRequestId;
+    lastExpectedWriteDate = expectedWriteDate;
     return form;
   }
 
@@ -217,6 +231,7 @@ class FakeApi implements MobileApiBase {
       ),
     ],
     values: {'status': 'new'},
+    writeDate: '2026-12-05 09:00:00',
   );
 
   Map<String, dynamic>? savedValues;

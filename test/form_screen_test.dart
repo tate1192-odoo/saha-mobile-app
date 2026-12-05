@@ -35,6 +35,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(api.savedValues?['solution'], 'Sorun kalmadi');
+    // The screen sends the version it loaded with, so the server can refuse
+    // an edit that would overwrite a newer office change.
+    expect(api.lastExpectedWriteDate, '2026-12-05 09:00:00');
   });
 
   testWidgets('completing a form without signatures shows the server error', (

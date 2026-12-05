@@ -249,6 +249,9 @@ void main() {
     await outbox.flush(api, 'access-1');
 
     expect(api.lastClientRequestId, item.id);
+    // A replay deliberately carries no optimistic version: a 409 would either
+    // drop the worker's data or block the queue forever.
+    expect(api.lastExpectedWriteDate, isNull);
   });
 
   test('overlapping flushes do not send the same write twice', () async {

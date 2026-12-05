@@ -32,6 +32,7 @@ iş listesi/detayı, durum geçişleri, şema güdümlü form doldurma, imza ve
 | Çevrimdışı kuyruk (outbox) | cihazda `shared_preferences` |
 | Açık/koyu/sistem teması, kalıcı seçim | `shared_preferences` |
 | Girişte kurulu sürüm numarası, iOS'ta düz HTTP sunucu desteği | `lib/core/version.dart`, `Info.plist` |
+| İş/form sürümü (`write_date`) ile çakışma koruması | `X-Expected-Write-Date` |
 
 ### Çevrimdışı davranış
 
@@ -43,11 +44,20 @@ kuyruktan düşer; 401/408/429, 5xx ve ağ hatasında kayıt korunur. Kuyruk
 kullanıcıya bağlıdır: çıkış yapıp başka bir kullanıcı giren cihazda önceki
 kullanıcının yazmaları gönderilmez.
 
-> Bilinen sınır: istemci her kuyruk kaydını `X-Client-Request-Id` ile
-> gönderiyor, ama backend bu anahtarı henüz kaydetmiyor ve `write_date`
-> çakışma kontrolü yok. Yanıt kaybolursa tekrar gönderim ve ofis
-> değişikliğinin ezilmesi riski tam olarak kapanmış değil; backend tarafındaki
-> idempotency/çakışma desteği ayrı bir iş.
+> **Çakışma (optimistic concurrency):** iş/form yanıtlarındaki `write_date`
+> ham hâliyle saklanır; canlı kaydet / imza / tamamla / durum yazmalarında
+> `X-Expected-Write-Date` olarak geri gönderilir. Ofis kaydı o arada
+> değiştirmişse backend **409 `CONFLICT`** + `error.details.current` döner;
+> istemci bunu `ApiException.details` ile alır, ekran yenilenip kullanıcı
+> bilgilendirilir. Başarılı her yazma sunucunun yeni `write_date`'i ile
+> ekranı günceller, böylece ardışık yazmalar bayat sürüm göndermez.
+>
+> **Çevrimdışı tekrar gönderimde bu başlık bilinçli olarak gönderilmez**: 409
+> kuyruğu sonsuza dek bloke eder ya da çalışanın verisini düşürür. Offline
+> çakışma çözüm ekranı ayrı bir iş; şu an replay son yazma kazanır.
+>
+> Backend tarafındaki idempotency (`X-Client-Request-Id`) ve 409 desteği
+> `tate1192/saha#112`'de.
 
 ## Mimari
 
@@ -117,6 +127,6 @@ kullandığı için alan bazlı istisna tanımlanamıyor. TLS destekleyen sunucu
 ## Eksikler / yol haritası
 
 - Foto/ek yükleme (`/media`) ve konum (`/gps/ping`): istemcide paket/uç yok
-- Backend'de `X-Client-Request-Id` kaydı ve `write_date` çakışma kontrolü
-  (istemci tarafı hazır, sunucu tarafı eksik)
+- Çevrimdışı kuyruk için çakışma çözüm ekranı (409'da iki sürümü gösterip
+  kullanıcıya seçtirme); şu an offline replay'de son yazma kazanır
 - Release AAB ve iOS derlemesinin CI'a eklenmesi
