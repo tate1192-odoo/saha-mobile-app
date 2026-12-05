@@ -30,14 +30,20 @@ class AuthController extends ChangeNotifier {
   AuthController({
     required this.apiFactory,
     required this.store,
+    this.profiles,
     Outbox? outbox,
   }) : outbox = outbox ?? Outbox(MemoryOutboxStore());
 
   final MobileApiBase Function(String baseUrl, String database) apiFactory;
   final SessionStore store;
+
+  /// Remembers the last login across sign-outs; null in tests that only care
+  /// about the session.
+  final LoginProfileStore? profiles;
   final Outbox outbox;
 
   Session? _session;
+  LoginProfile? _profile;
   MobileApiBase? _api;
   String? _error;
   String? _errorCode;
@@ -59,7 +65,22 @@ class AuthController extends ChangeNotifier {
   int get pendingCount => _pending;
 
   /// Last server the user signed in to, so the field does not start empty.
-  String get lastServer => _session?.baseUrl ?? '';
+  /// Survives sign-out through the remembered login profile.
+  String get lastServer => _session?.baseUrl ?? _profile?.server ?? '';
+
+  /// Last e-mail that signed in, pre-filled on the login screen after a
+  /// sign-out, like the browser's password manager.
+  String get lastLogin => _session?.user.login ?? _profile?.login ?? '';
+
+  /// Database the last successful sign-in resolved to; pre-filling it skips
+  /// the database round-trip when the server is unchanged.
+  String get lastDatabase => _session?.database ?? _profile?.database ?? '';
+
+  /// True when the worker ticked "Şifremi hatırla" on the last sign-in.
+  bool get remembersPassword => _profile?.rememberPassword ?? false;
+
+  /// The remembered password; empty unless [remembersPassword] is set.
+  String get savedPassword => remembersPassword ? _profile?.password ?? '' : '';
 
   /// Database the current session runs on; empty on single-database servers.
   String get database => _session?.database ?? '';
@@ -78,6 +99,7 @@ class AuthController extends ChangeNotifier {
 
   Future<void> restore() async {
     _session = await store.read();
+    _profile = await profiles?.read();
     if (_session != null) {
       _api = apiFactory(_session!.baseUrl, _session!.database);
       _pending = await outbox.count(userId: _session!.user.id);
@@ -91,6 +113,7 @@ class AuthController extends ChangeNotifier {
     required String login,
     required String password,
     String database = '',
+    bool rememberPassword = false,
   }) async {
     _error = null;
     _errorCode = null;
@@ -109,6 +132,16 @@ class AuthController extends ChangeNotifier {
       _api = api;
       _session = session;
       await store.write(session);
+      // Remember what this worker types for the next sign-in, across
+      // sign-outs. The password joins only when he asked for it.
+      _profile = LoginProfile(
+        server: baseUrl,
+        login: login.trim(),
+        database: database,
+        rememberPassword: rememberPassword,
+        password: rememberPassword ? password : null,
+      );
+      await profiles?.write(_profile!);
       _pending = await outbox.count(userId: session.user.id);
       return true;
     } on ApiException catch (caught) {
@@ -128,6 +161,8 @@ class AuthController extends ChangeNotifier {
     _api = null;
     _pending = 0;
     await store.clear();
+    // The login profile (server, e-mail, maybe password) is deliberately
+    // kept: the worker logs back in without retyping anything.
     notifyListeners();
     // Revoke server-side too. Best effort: the local session is already gone
     // even when there is no signal. The outbox keeps the worker's writes

@@ -20,6 +20,10 @@
   yanıtının `error.details`'i ayrıştırılıyor. `tate1192/saha#112` ile uçtan uca.
 - **CI:** `--enforce-lockfile`, `dart format` kapısı ve test kapsam raporu.
 - **Dokümantasyon:** README gerçek duruma çekildi.
+- **Giriş hatırlama:** çıkış yaptıktan sonra sunucu adresi, e-posta ve
+  veritabanı boş gelmiyor; "Şifremi hatırla" işaretlenirse şifre de platform
+  keystore'unda saklanıp bir sonraki girişte otomatik dolduruluyor (Chrome
+  mantığı). Farklı sunucuya geçince hatırlanan şifre otomatik temizleniyor.
 
 ## 1.0.0+1
 
