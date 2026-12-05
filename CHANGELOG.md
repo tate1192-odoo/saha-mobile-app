@@ -24,6 +24,11 @@
   veritabanı boş gelmiyor; "Şifremi hatırla" işaretlenirse şifre de platform
   keystore'unda saklanıp bir sonraki girişte otomatik dolduruluyor (Chrome
   mantığı). Farklı sunucuya geçince hatırlanan şifre otomatik temizleniyor.
+- **Giriş hatırlama sertleştirmesi (#18):** login ekranına "Kayıtlı girişi
+  sil" aksiyonu eklendi (paylaşılan telefonda bir sonraki eleman boş formla
+  başlar; açık oturuma dokunmaz). Bozuk kayıtlar artık açılışta çökme değil
+  sessizce silinip `null` döner: `LoginProfileStore.read()` ve
+  `SessionStore.read()` tip kontrolleriyle `on Object` yakalar.
 
 ## 1.0.0+1
 
