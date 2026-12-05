@@ -23,6 +23,17 @@ class FakeApi implements MobileApiBase {
   int logoutCalls = 0;
   ApiException? refreshFailure;
 
+  /// Last idempotency key seen on a write (from an outbox replay).
+  String? lastClientRequestId;
+
+  /// Slows writes down so a concurrent-flush test can overlap two runs.
+  Duration writeDelay = Duration.zero;
+
+  Future<void> _write() async {
+    if (writeDelay > Duration.zero) await Future<void>.delayed(writeDelay);
+    if (writeFailure != null) throw writeFailure!;
+  }
+
   @override
   Future<List<String>> databases() async => databasesResult;
 
@@ -34,11 +45,7 @@ class FakeApi implements MobileApiBase {
       baseUrl: 'https://test.uzmantem.com',
       accessToken: 'access-2',
       refreshToken: 'refresh-2',
-      user: ApiUser(
-        id: 1,
-        name: 'Saha Personeli',
-        login: 'worker@example.com',
-      ),
+      user: ApiUser(id: 1, name: 'Saha Personeli', login: 'worker@example.com'),
     );
   }
 
@@ -96,8 +103,10 @@ class FakeApi implements MobileApiBase {
     required String token,
     required int jobId,
     required String status,
+    String? clientRequestId,
   }) async {
-    if (writeFailure != null) throw writeFailure!;
+    await _write();
+    lastClientRequestId = clientRequestId;
     statusCalls += 1;
     return Job(
       id: jobId,
@@ -150,8 +159,10 @@ class FakeApi implements MobileApiBase {
     required int formId,
     required Map<String, dynamic> values,
     List<Map<String, dynamic>>? lines,
+    String? clientRequestId,
   }) async {
-    if (writeFailure != null) throw writeFailure!;
+    await _write();
+    lastClientRequestId = clientRequestId;
     savedValues = values;
     return form;
   }
@@ -163,8 +174,10 @@ class FakeApi implements MobileApiBase {
     required String kind,
     required String name,
     required String imageBase64,
+    String? clientRequestId,
   }) async {
-    if (writeFailure != null) throw writeFailure!;
+    await _write();
+    lastClientRequestId = clientRequestId;
     signedKinds.add(kind);
   }
 
@@ -172,8 +185,10 @@ class FakeApi implements MobileApiBase {
   Future<FormDetail> completeForm({
     required String token,
     required int formId,
+    String? clientRequestId,
   }) async {
-    if (writeFailure != null) throw writeFailure!;
+    await _write();
+    lastClientRequestId = clientRequestId;
     return form;
   }
 

@@ -404,6 +404,39 @@ void main() {
         ),
       );
     });
+
+    test('a replay carries its idempotency key', () async {
+      late http.Request captured;
+      final api = MobileApi(
+        baseUrl: 'https://test.uzmantem.com',
+        client: MockClient((request) async {
+          captured = request;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'data': {
+                'id': 5,
+                'reference': 'FO/5',
+                'subject': 'x',
+                'status': 'done',
+              },
+            }),
+            200,
+          );
+        }),
+      );
+
+      await api.updateJobStatus(
+        token: 'access-1',
+        jobId: 5,
+        status: 'done',
+        clientRequestId: '1700000000000000-0',
+      );
+      expect(captured.headers['X-Client-Request-Id'], '1700000000000000-0');
+
+      await api.updateJobStatus(token: 'access-1', jobId: 5, status: 'done');
+      expect(captured.headers.containsKey('X-Client-Request-Id'), isFalse);
+    });
   });
 
   group('Server timestamps', () {

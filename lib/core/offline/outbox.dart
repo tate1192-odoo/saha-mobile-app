@@ -172,6 +172,7 @@ class Outbox {
 
   List<OutboxItem> _items = const [];
   bool _loaded = false;
+  bool _flushing = false;
   int _seq = 0;
 
   Future<List<OutboxItem>> pending() async {
@@ -233,6 +234,24 @@ class Outbox {
     int? userId,
   }) async {
     await _ensureLoaded();
+    // App resume, pull-to-refresh and screen open can all fire at once. Two
+    // overlapping flushes would replay the same queued write twice.
+    if (_flushing) {
+      return OutboxReport(pending: _visibleCount(userId));
+    }
+    _flushing = true;
+    try {
+      return await _flushItems(api, token, userId: userId);
+    } finally {
+      _flushing = false;
+    }
+  }
+
+  Future<OutboxReport> _flushItems(
+    MobileApiBase api,
+    String token, {
+    int? userId,
+  }) async {
     var synced = 0;
     final rejected = <String>[];
     for (final item in List.of(_items)) {
@@ -297,12 +316,16 @@ class Outbox {
     String token,
     OutboxItem item,
   ) async {
+    // The queue id is the idempotency key: a replay after a lost response
+    // carries the same value, so the server can recognise the duplicate.
+    final id = item.id;
     switch (item.kind) {
       case OutboxKind.jobStatus:
         await api.updateJobStatus(
           token: token,
           jobId: item.targetId,
           status: item.payload['status'] as String? ?? '',
+          clientRequestId: id,
         );
       case OutboxKind.formSave:
         await api.saveForm(
@@ -315,6 +338,7 @@ class Outbox {
               ?.whereType<Map>()
               .map((line) => line.cast<String, dynamic>())
               .toList(),
+          clientRequestId: id,
         );
       case OutboxKind.formSignature:
         await api.signForm(
@@ -323,9 +347,14 @@ class Outbox {
           kind: item.payload['kind'] as String? ?? 'customer',
           name: item.payload['name'] as String? ?? '',
           imageBase64: item.payload['image'] as String? ?? '',
+          clientRequestId: id,
         );
       case OutboxKind.formComplete:
-        await api.completeForm(token: token, formId: item.targetId);
+        await api.completeForm(
+          token: token,
+          formId: item.targetId,
+          clientRequestId: id,
+        );
     }
   }
 
