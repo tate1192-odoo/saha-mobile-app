@@ -28,13 +28,20 @@ jobs:
           cache: true
 
       - name: Bağımlılıklar
-        run: flutter pub get
+        # pubspec.lock kaynagin ta kendisi: CI'in kendi basina paket yukseltmesini
+        # engeller, yerelde ve CI'da ayni surumler derlenir.
+        run: flutter pub get --enforce-lockfile
+
+      - name: Biçim kontrolü
+        # Sadece lib: test/ dosyalari ayri bir normalizasyondan gececek.
+        # dart format 3.14 (Flutter 3.50.1) ile ayni SDK kullaniliyor.
+        run: dart format --output=none --set-exit-if-changed lib
 
       - name: Statik analiz
         run: flutter analyze
 
       - name: Testler
-        run: flutter test
+        run: flutter test --coverage
 
       - name: İmza anahtarı
         run: |
@@ -66,3 +73,11 @@ jobs:
           name: saha-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 14
+
+      - name: Kapsam raporunu yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: saha-coverage
+          path: coverage/lcov.info
+          retention-days: 14
+          if-no-files-found: warn
