@@ -189,9 +189,7 @@ class Outbox {
   int _visibleCount(int? userId) => _items
       .where(
         (item) =>
-            userId == null ||
-            item.userId == null ||
-            item.userId == userId,
+            userId == null || item.userId == null || item.userId == userId,
       )
       .length;
 
@@ -239,9 +237,7 @@ class Outbox {
     final rejected = <String>[];
     for (final item in List.of(_items)) {
       // Another worker's pending writes stay put until that worker signs in.
-      if (userId != null &&
-          item.userId != null &&
-          item.userId != userId) {
+      if (userId != null && item.userId != null && item.userId != userId) {
         continue;
       }
       try {

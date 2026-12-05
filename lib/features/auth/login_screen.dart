@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/version.dart';
 import '../../theme/theme_button.dart';
 import '../../theme/theme_controller.dart';
 import 'auth_controller.dart';
@@ -240,6 +241,21 @@ class _LoginScreenState extends State<LoginScreen> {
                 right: 8,
                 child: ThemeButton(controller: widget.theme!),
               ),
+            // Which build is on the phone: the first thing to ask when a field
+            // report says "it does not work".
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 8,
+              child: Center(
+                child: Text(
+                  'Sürüm $appVersion',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),

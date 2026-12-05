@@ -182,27 +182,22 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  Future<JobPage> jobs({
-    String? status,
-    int page = 1,
-    int pageSize = 20,
-  }) => _call(
-    (session, api) => api.jobs(
-      token: session.accessToken,
-      status: status,
-      page: page,
-      pageSize: pageSize,
-    ),
-  );
+  Future<JobPage> jobs({String? status, int page = 1, int pageSize = 20}) =>
+      _call(
+        (session, api) => api.jobs(
+          token: session.accessToken,
+          status: status,
+          page: page,
+          pageSize: pageSize,
+        ),
+      );
 
   Future<Job> jobDetail(int jobId) => _call(
-    (session, api) =>
-        api.jobDetail(token: session.accessToken, jobId: jobId),
+    (session, api) => api.jobDetail(token: session.accessToken, jobId: jobId),
   );
 
   Future<List<FormSummary>> jobForms(int jobId) => _call(
-    (session, api) =>
-        api.jobForms(token: session.accessToken, jobId: jobId),
+    (session, api) => api.jobForms(token: session.accessToken, jobId: jobId),
   );
 
   Future<FormDetail> formDetail(int formId) => _call(
@@ -228,12 +223,10 @@ class AuthController extends ChangeNotifier {
       return FormSaveResult(form: form);
     } on ApiException catch (caught) {
       if (!caught.isOffline) rethrow;
-      await outbox.add(
-        OutboxKind.formSave,
-        formId,
-        {'values': values, 'lines': ?lines},
-        userId: _session!.user.id,
-      );
+      await outbox.add(OutboxKind.formSave, formId, {
+        'values': values,
+        'lines': ?lines,
+      }, userId: _session!.user.id);
       await _refreshPending();
       return const FormSaveResult(queued: true);
     }
@@ -259,12 +252,11 @@ class AuthController extends ChangeNotifier {
       return true;
     } on ApiException catch (caught) {
       if (!caught.isOffline) rethrow;
-      await outbox.add(
-        OutboxKind.formSignature,
-        formId,
-        {'kind': kind, 'name': name, 'image': imageBase64},
-        userId: _session!.user.id,
-      );
+      await outbox.add(OutboxKind.formSignature, formId, {
+        'kind': kind,
+        'name': name,
+        'image': imageBase64,
+      }, userId: _session!.user.id);
       await _refreshPending();
       return false;
     }
@@ -294,11 +286,8 @@ class AuthController extends ChangeNotifier {
 
   Future<List<MapEntry<int, String>>> lookup(String model, String query) =>
       _call(
-        (session, api) => api.lookup(
-          token: session.accessToken,
-          model: model,
-          query: query,
-        ),
+        (session, api) =>
+            api.lookup(token: session.accessToken, model: model, query: query),
       );
 
   /// Changes the job status; without a signal the change is queued and the
@@ -315,12 +304,10 @@ class AuthController extends ChangeNotifier {
       return StatusResult(job: updated);
     } on ApiException catch (caught) {
       if (!caught.isOffline) rethrow;
-      await outbox.add(
-        OutboxKind.jobStatus,
-        job.id,
-        {'status': status, 'reference': job.reference},
-        userId: _session!.user.id,
-      );
+      await outbox.add(OutboxKind.jobStatus, job.id, {
+        'status': status,
+        'reference': job.reference,
+      }, userId: _session!.user.id);
       await _refreshPending();
       return StatusResult(
         job: job.copyWith(status: status),

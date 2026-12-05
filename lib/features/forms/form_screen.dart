@@ -359,10 +359,7 @@ class _FormScreenState extends State<FormScreen> {
         contentPadding: EdgeInsets.zero,
         title: Text(spec.label),
         subtitle: Text(label.isEmpty ? '-' : label),
-        trailing: Icon(
-          readonly ? Icons.lock_outline : Icons.search,
-          size: 16,
-        ),
+        trailing: Icon(readonly ? Icons.lock_outline : Icons.search, size: 16),
         onTap: readonly ? null : () => _pickMainRelation(spec),
       );
     }

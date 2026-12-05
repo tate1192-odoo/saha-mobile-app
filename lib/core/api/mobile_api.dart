@@ -47,10 +47,7 @@ abstract class MobileApiBase {
   Future<Session> refresh({required String refreshToken});
 
   /// Revokes both tokens server-side on sign out.
-  Future<void> logout({
-    required String token,
-    required String refreshToken,
-  });
+  Future<void> logout({required String token, required String refreshToken});
 
   Future<JobPage> jobs({
     required String token,
@@ -351,15 +348,9 @@ class MobileApi implements MobileApiBase {
     late http.Response response;
     try {
       response = method == 'GET'
-          ? await _client
-                .get(uri, headers: headers)
-                .timeout(_requestTimeout)
+          ? await _client.get(uri, headers: headers).timeout(_requestTimeout)
           : await _client
-                .post(
-                  uri,
-                  headers: headers,
-                  body: jsonEncode(body ?? {}),
-                )
+                .post(uri, headers: headers, body: jsonEncode(body ?? {}))
                 .timeout(_requestTimeout);
     } on Exception {
       throw ApiException(
