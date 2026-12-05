@@ -161,4 +161,88 @@ void main() {
     expect(job.solution, 'Yapildi');
     expect(job.signed, isTrue);
   });
+
+  test('an expired token keeps the queue and triggers a refresh', () async {
+    final api = FakeApi();
+    final outbox = Outbox(MemoryOutboxStore());
+    final auth = await _signedIn(api, outbox);
+
+    api.writeFailure = ApiException('NETWORK', 'yok');
+    await auth.setJobStatus(_job, 'done');
+
+    api.writeFailure = ApiException(
+      'UNAUTHORIZED',
+      'Oturum geçersiz veya süresi dolmuş.',
+      status: 401,
+    );
+    final report = await auth.flushOutbox();
+
+    expect(api.refreshCalls, 1);
+    expect(report.unauthorized, isTrue);
+    expect(report.rejected, isEmpty);
+    expect(auth.pendingCount, 1);
+    expect(await outbox.count(), 1); // the write is NOT lost
+  });
+
+  test('a 429 is retried, not treated as a permanent rejection', () async {
+    final api = FakeApi();
+    final outbox = Outbox(MemoryOutboxStore());
+    await outbox.add(OutboxKind.jobStatus, 5, {'status': 'done'});
+
+    api.writeFailure = ApiException(
+      'TOO_MANY_ATTEMPTS',
+      'Çok fazla deneme.',
+      status: 429,
+    );
+    final report = await outbox.flush(api, 'access-1');
+
+    expect(report.rejected, isEmpty);
+    expect(report.pending, 1);
+    expect(await outbox.count(), 1);
+  });
+
+  test('a write queued by another user is never replayed', () async {
+    final api = FakeApi();
+    final outbox = Outbox(MemoryOutboxStore());
+    await outbox.add(
+      OutboxKind.jobStatus,
+      5,
+      {'status': 'done'},
+      userId: 99,
+    );
+
+    final report = await outbox.flush(api, 'access-1', userId: 1);
+
+    expect(report.synced, 0);
+    expect(api.statusCalls, 0);
+    expect(await outbox.count(userId: 1), 0);
+    expect(await outbox.count(), 1); // still waiting for user 99
+  });
+
+  test('signature and completion are queued offline, in order', () async {
+    final api = FakeApi();
+    final outbox = Outbox(MemoryOutboxStore());
+    final auth = await _signedIn(api, outbox);
+
+    api.writeFailure = ApiException('NETWORK', 'yok');
+    final sent = await auth.signForm(
+      formId: 9,
+      kind: 'customer',
+      name: 'Ali',
+      imageBase64: 'abc',
+    );
+    final completed = await auth.completeForm(9);
+
+    expect(sent, isFalse);
+    expect(completed, isNull);
+    expect(
+      (await outbox.pending()).map((item) => item.kind),
+      [OutboxKind.formSignature, OutboxKind.formComplete],
+    );
+
+    api.writeFailure = null;
+    final report = await auth.flushOutbox();
+    expect(report.synced, 2);
+    expect(api.signedKinds, ['customer']);
+  });
 }

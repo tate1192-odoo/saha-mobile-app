@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api/mobile_api.dart';
 
 /// What kind of write is waiting to reach the server.
-enum OutboxKind { jobStatus, formSave }
+enum OutboxKind { jobStatus, formSave, formSignature, formComplete }
 
 String _kindName(OutboxKind kind) => kind.name;
 
@@ -27,6 +27,7 @@ class OutboxItem {
     required this.targetId,
     required this.payload,
     required this.createdAt,
+    this.userId,
     this.attempts = 0,
     this.lastError,
   });
@@ -36,6 +37,10 @@ class OutboxItem {
   final int targetId;
   final Map<String, dynamic> payload;
   final DateTime createdAt;
+
+  /// User who queued the write. A shared device must never replay one
+  /// worker's pending writes with another worker's token.
+  final int? userId;
   final int attempts;
   final String? lastError;
 
@@ -45,6 +50,7 @@ class OutboxItem {
     targetId: targetId,
     payload: payload,
     createdAt: createdAt,
+    userId: userId,
     attempts: attempts + 1,
     lastError: error,
   );
@@ -55,6 +61,7 @@ class OutboxItem {
     'target_id': targetId,
     'payload': payload,
     'created_at': createdAt.toIso8601String(),
+    'user_id': userId,
     'attempts': attempts,
     'last_error': lastError,
   };
@@ -70,6 +77,7 @@ class OutboxItem {
       createdAt:
           DateTime.tryParse(json['created_at'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
+      userId: json['user_id'] as int?,
       attempts: json['attempts'] as int? ?? 0,
       lastError: json['last_error'] as String?,
     );
@@ -137,6 +145,7 @@ class OutboxReport {
     this.rejected = const [],
     this.pending = 0,
     this.offline = false,
+    this.unauthorized = false,
   });
 
   final int synced;
@@ -147,6 +156,10 @@ class OutboxReport {
 
   final int pending;
   final bool offline;
+
+  /// A 401 stopped the replay. The caller should refresh the session and
+  /// flush again; the queue itself is intact.
+  final bool unauthorized;
 
   bool get isEmpty => synced == 0 && rejected.isEmpty && pending == 0;
 }
@@ -166,16 +179,28 @@ class Outbox {
     return List.unmodifiable(_items);
   }
 
-  Future<int> count() async {
+  Future<int> count({int? userId}) async {
     await _ensureLoaded();
-    return _items.length;
+    return _visibleCount(userId);
   }
+
+  /// Items queued before user scoping existed have no owner. Count them for
+  /// whoever is signed in so an upgrade never strands pending writes.
+  int _visibleCount(int? userId) => _items
+      .where(
+        (item) =>
+            userId == null ||
+            item.userId == null ||
+            item.userId == userId,
+      )
+      .length;
 
   Future<OutboxItem> add(
     OutboxKind kind,
     int targetId,
-    Map<String, dynamic> payload,
-  ) async {
+    Map<String, dynamic> payload, {
+    int? userId,
+  }) async {
     await _ensureLoaded();
     final item = OutboxItem(
       // Unique per enqueue: time plus a counter keeps two writes in the same
@@ -185,6 +210,7 @@ class Outbox {
       targetId: targetId,
       payload: payload,
       createdAt: _now(),
+      userId: userId,
     );
     _items = [..._items, item];
     await store.save(_items);
@@ -200,34 +226,57 @@ class Outbox {
     await store.save(_items);
   }
 
-  /// Replays the queue oldest first and stops at the first network failure, so
-  /// the order the worker tapped things in survives.
-  Future<OutboxReport> flush(MobileApiBase api, String token) async {
+  /// Replays the queue oldest first and stops at the first failure that could
+  /// resolve itself, so the order the worker tapped things in survives.
+  /// Only writes belonging to [userId] are sent on a shared device.
+  Future<OutboxReport> flush(
+    MobileApiBase api,
+    String token, {
+    int? userId,
+  }) async {
     await _ensureLoaded();
     var synced = 0;
     final rejected = <String>[];
     for (final item in List.of(_items)) {
+      // Another worker's pending writes stay put until that worker signs in.
+      if (userId != null &&
+          item.userId != null &&
+          item.userId != userId) {
+        continue;
+      }
       try {
         await _dispatch(api, token, item);
         await remove(item.id);
         synced += 1;
       } on ApiException catch (caught) {
-        if (caught.code == 'NETWORK') {
+        if (caught.isOffline) {
           return OutboxReport(
             synced: synced,
             rejected: rejected,
-            pending: _items.length,
+            pending: _visibleCount(userId),
             offline: true,
           );
         }
-        // 4xx: the server understood and said no. Keeping it would block the
-        // queue forever behind a request that can never succeed.
-        if (caught.status >= 400 && caught.status < 500) {
+        // Token expired. Dropping the write would lose field data; tell the
+        // caller to refresh and flush again instead.
+        if (caught.isUnauthorized) {
+          return OutboxReport(
+            synced: synced,
+            rejected: rejected,
+            pending: _visibleCount(userId),
+            unauthorized: true,
+          );
+        }
+        // Permanent 4xx: the server understood and said no. Only these can be
+        // dropped; 408/429 and every 5xx are retryable (isTransient).
+        if (caught.status >= 400 &&
+            caught.status < 500 &&
+            !caught.isTransient) {
           await remove(item.id);
           rejected.add(caught.message);
           continue;
         }
-        // 5xx and unknown failures: keep it and stop, try again later.
+        // 5xx, 408, 429 and unknown failures: keep it and stop.
         final index = _items.indexWhere((entry) => entry.id == item.id);
         if (index >= 0) {
           _items[index] = item.retried(caught.message);
@@ -236,14 +285,14 @@ class Outbox {
         return OutboxReport(
           synced: synced,
           rejected: rejected,
-          pending: _items.length,
+          pending: _visibleCount(userId),
         );
       }
     }
     return OutboxReport(
       synced: synced,
       rejected: rejected,
-      pending: _items.length,
+      pending: _visibleCount(userId),
     );
   }
 
@@ -271,6 +320,16 @@ class Outbox {
               .map((line) => line.cast<String, dynamic>())
               .toList(),
         );
+      case OutboxKind.formSignature:
+        await api.signForm(
+          token: token,
+          formId: item.targetId,
+          kind: item.payload['kind'] as String? ?? 'customer',
+          name: item.payload['name'] as String? ?? '',
+          imageBase64: item.payload['image'] as String? ?? '',
+        );
+      case OutboxKind.formComplete:
+        await api.completeForm(token: token, formId: item.targetId);
     }
   }
 

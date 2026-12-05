@@ -1,4 +1,17 @@
-/// Wire models for the `field_operation_mobile` API (`/api/mobile/v1`).
+// Wire models for the `field_operation_mobile` API (`/api/mobile/v1`).
+
+/// Odoo's `fields.Datetime.to_string` returns naive **UTC** values
+/// (`"2026-12-05 09:00:00"`) without a `Z`. Parsing that as local time shifts
+/// every displayed start/end by the device's UTC offset (3 hours in TR).
+DateTime? parseServerDate(String? value) {
+  if (value == null || value.isEmpty) return null;
+  var iso = value.replaceFirst(' ', 'T');
+  if (!RegExp(r'(Z|[+-]\d{2}:\d{2})$').hasMatch(iso)) {
+    iso = '${iso}Z';
+  }
+  return DateTime.tryParse(iso)?.toLocal();
+}
+
 class ApiUser {
   const ApiUser({
     required this.id,
@@ -143,8 +156,8 @@ class Job {
       reference: json['reference'] as String? ?? '',
       subject: json['subject'] as String? ?? '',
       status: json['status'] as String? ?? 'draft',
-      start: DateTime.tryParse(json['start'] as String? ?? '')?.toLocal(),
-      end: DateTime.tryParse(json['end'] as String? ?? '')?.toLocal(),
+      start: parseServerDate(json['start'] as String?),
+      end: parseServerDate(json['end'] as String?),
       customer: customer == null
           ? null
           : JobCustomer.fromJson(customer.cast<String, dynamic>()),
