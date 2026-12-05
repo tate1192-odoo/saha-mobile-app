@@ -204,12 +204,7 @@ void main() {
   test('a write queued by another user is never replayed', () async {
     final api = FakeApi();
     final outbox = Outbox(MemoryOutboxStore());
-    await outbox.add(
-      OutboxKind.jobStatus,
-      5,
-      {'status': 'done'},
-      userId: 99,
-    );
+    await outbox.add(OutboxKind.jobStatus, 5, {'status': 'done'}, userId: 99);
 
     final report = await outbox.flush(api, 'access-1', userId: 1);
 
@@ -235,14 +230,39 @@ void main() {
 
     expect(sent, isFalse);
     expect(completed, isNull);
-    expect(
-      (await outbox.pending()).map((item) => item.kind),
-      [OutboxKind.formSignature, OutboxKind.formComplete],
-    );
+    expect((await outbox.pending()).map((item) => item.kind), [
+      OutboxKind.formSignature,
+      OutboxKind.formComplete,
+    ]);
 
     api.writeFailure = null;
     final report = await auth.flushOutbox();
     expect(report.synced, 2);
     expect(api.signedKinds, ['customer']);
+  });
+
+  test('a replay carries the queue id as an idempotency key', () async {
+    final api = FakeApi();
+    final outbox = Outbox(MemoryOutboxStore());
+    final item = await outbox.add(OutboxKind.jobStatus, 5, {'status': 'done'});
+
+    await outbox.flush(api, 'access-1');
+
+    expect(api.lastClientRequestId, item.id);
+  });
+
+  test('overlapping flushes do not send the same write twice', () async {
+    final api = FakeApi()..writeDelay = const Duration(milliseconds: 20);
+    final outbox = Outbox(MemoryOutboxStore());
+    await outbox.add(OutboxKind.jobStatus, 5, {'status': 'done'});
+
+    final reports = await Future.wait([
+      outbox.flush(api, 'access-1'),
+      outbox.flush(api, 'access-1'),
+    ]);
+
+    expect(api.statusCalls, 1);
+    expect(reports.first.synced + reports.last.synced, 1);
+    expect(await outbox.count(), 0);
   });
 }

@@ -56,10 +56,14 @@ abstract class MobileApiBase {
     int pageSize,
   });
 
+  /// [clientRequestId] is the offline queue's idempotency key. It travels as
+  /// `X-Client-Request-Id` so the server can recognise a replay of a write
+  /// whose response was lost; it is null for writes made while online.
   Future<Job> updateJobStatus({
     required String token,
     required int jobId,
     required String status,
+    String? clientRequestId,
   });
 
   Future<Job> jobDetail({required String token, required int jobId});
@@ -76,6 +80,7 @@ abstract class MobileApiBase {
     required int formId,
     required Map<String, dynamic> values,
     List<Map<String, dynamic>>? lines,
+    String? clientRequestId,
   });
 
   Future<void> signForm({
@@ -84,9 +89,14 @@ abstract class MobileApiBase {
     required String kind,
     required String name,
     required String imageBase64,
+    String? clientRequestId,
   });
 
-  Future<FormDetail> completeForm({required String token, required int formId});
+  Future<FormDetail> completeForm({
+    required String token,
+    required int formId,
+    String? clientRequestId,
+  });
 
   Future<List<MapEntry<int, String>>> lookup({
     required String token,
@@ -228,12 +238,14 @@ class MobileApi implements MobileApiBase {
     required String token,
     required int jobId,
     required String status,
+    String? clientRequestId,
   }) async {
     final data = await _send(
       'POST',
       '/jobs/$jobId/status',
       token: token,
       body: {'status': status},
+      clientRequestId: clientRequestId,
     );
     return Job.fromJson(data);
   }
@@ -271,12 +283,14 @@ class MobileApi implements MobileApiBase {
     required int formId,
     required Map<String, dynamic> values,
     List<Map<String, dynamic>>? lines,
+    String? clientRequestId,
   }) async {
     final data = await _send(
       'POST',
       '/forms/$formId',
       token: token,
       body: _saveBody(values, lines),
+      clientRequestId: clientRequestId,
     );
     return FormDetail.fromJson(data);
   }
@@ -288,12 +302,14 @@ class MobileApi implements MobileApiBase {
     required String kind,
     required String name,
     required String imageBase64,
+    String? clientRequestId,
   }) async {
     await _send(
       'POST',
       '/forms/$formId/signature',
       token: token,
       body: {'kind': kind, 'name': name, 'image': imageBase64},
+      clientRequestId: clientRequestId,
     );
   }
 
@@ -301,8 +317,14 @@ class MobileApi implements MobileApiBase {
   Future<FormDetail> completeForm({
     required String token,
     required int formId,
+    String? clientRequestId,
   }) async {
-    final data = await _send('POST', '/forms/$formId/complete', token: token);
+    final data = await _send(
+      'POST',
+      '/forms/$formId/complete',
+      token: token,
+      clientRequestId: clientRequestId,
+    );
     return FormDetail.fromJson(data);
   }
 
@@ -342,9 +364,13 @@ class MobileApi implements MobileApiBase {
     String? token,
     Map<String, dynamic>? body,
     Map<String, String>? query,
+    String? clientRequestId,
   }) async {
     final uri = _uri(path).replace(queryParameters: query);
     final headers = _headers(token);
+    if (clientRequestId != null && clientRequestId.isNotEmpty) {
+      headers['X-Client-Request-Id'] = clientRequestId;
+    }
     late http.Response response;
     try {
       response = method == 'GET'
