@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Saha Mobile App</string>
+	<string>Saha</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -24,6 +24,16 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<!-- Sunucu adresi saha personeli tarafından giriliyor; kurum içi Odoo
+	     kurulumları çoğu zaman düz HTTP üzerinde çalışıyor. ATS varsayılanında
+	     bu istekler sessizce reddediliyor ve giriş "sunucuya ulaşılamadı"
+	     sanılıyor. Bilinen bir alan listesi olmadığı için tek seçenek genel
+	     istisna; TLS destekleyen sunucularda yine HTTPS kullanılır. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
