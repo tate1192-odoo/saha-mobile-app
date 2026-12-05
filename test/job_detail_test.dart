@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saha_mobile_app/core/api/mobile_api.dart';
 import 'package:saha_mobile_app/core/api/models.dart';
 import 'package:saha_mobile_app/features/auth/auth_controller.dart';
 import 'package:saha_mobile_app/features/jobs/job_detail_screen.dart';
@@ -61,6 +62,45 @@ void main() {
     expect(find.text('Tamamlandı'), findsOneWidget);
     // Closed jobs are history: the action bar goes away.
     expect(find.text('Bitirdim'), findsNothing);
+  });
+
+  testWidgets('a conflicting status tap reloads the job and keeps it one tap', (
+    tester,
+  ) async {
+    final api = FakeApi()
+      ..oneShotFailure = true
+      ..writeFailure = ApiException(
+        'CONFLICT',
+        'İş siz okurken ofiste değişti.',
+        status: 409,
+        details: const {'write_date': '2026-12-05 10:00:00'},
+      );
+    final auth = await _auth(api);
+
+    await tester.pumpWidget(
+      MaterialApp(home: JobDetailScreen(auth: auth, jobId: 5)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Bitirdim'));
+    await tester.pumpAndSettle();
+
+    // Issue #16 rule: the worker is told what happened, the page reloads,
+    // and the action stays one tap away — no dead end.
+    expect(
+      find.textContaining('Sayfa yenilendi, tekrar dokun'),
+      findsOneWidget,
+    );
+    expect(find.text('Bitirdim'), findsOneWidget);
+    expect(find.text('Tamamlandı'), findsNothing);
+
+    // The retry (writeFailure already consumed by the one-shot) goes out
+    // with the job's reloaded version. The first attempt threw before the
+    // FakeApi counter ticks, so a single increment = the retry landed.
+    await tester.tap(find.text('Bitirdim'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tamamlandı'), findsOneWidget);
+    expect(api.statusCalls, 1);
   });
 
   testWidgets('a split payload shows customer, service address and contact', (

@@ -24,6 +24,13 @@
   veritabanı boş gelmiyor; "Şifremi hatırla" işaretlenirse şifre de platform
   keystore'unda saklanıp bir sonraki girişte otomatik dolduruluyor (Chrome
   mantığı). Farklı sunucuya geçince hatırlanan şifre otomatik temizleniyor.
+- **409 çakışma ekranı (#16):** canlı yazmada ofis kaydı değiştiyse
+  `ApiException.isConflict` yakalanıp `error.details.current` ile
+  karşılaştırma ekranı açılıyor: yalnızca **farklı** alanlar listeleniyor,
+  alan alan "Benimki / Ofisinki" seçiliyor, seçim sonrası taze `write_date`
+  ile otomatik tekrar kaydediliyor. Değer farkı yoksa ekran hiç açılmadan
+  sessizce yenilenir; iş durumu çakışmasında sayfa tazelenip aksiyon tek
+  dokunuşta kalıyor. Normal akışa hiçbir ekstra adım eklenmiyor.
 - **İş bilgisi kartı:** eleman artık **Müşteri**, **Servis Adresi** ve
   **Kontak** (ad/telefon/e-posta) bilgilerini ayrı başlıklarla görüyor.
   `Job.fromJson` sunucunun ayrı `address` (street/district/city) ve `contact`
