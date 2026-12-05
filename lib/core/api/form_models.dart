@@ -117,6 +117,25 @@ class FormDetail {
       writeDate: json['write_date'] as String?,
     );
   }
+
+  /// Swap just the optimistic-lock version (and status) after a 409 conflict:
+  /// the office's record unlocks the retry while the worker's edited form —
+  /// field specs, lines, typed values — stays untouched.
+  FormDetail copyWith({String? writeDate, String? status}) {
+    return FormDetail(
+      id: id,
+      reference: reference,
+      status: status ?? this.status,
+      serviceType: serviceType,
+      signed: signed,
+      customerSigned: customerSigned,
+      staffSigned: staffSigned,
+      fields: fields,
+      values: values,
+      lines: lines,
+      writeDate: writeDate ?? this.writeDate,
+    );
+  }
 }
 
 class FormSummary {

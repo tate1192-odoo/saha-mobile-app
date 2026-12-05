@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api/form_models.dart';
+import '../../core/api/mobile_api.dart';
 import '../auth/auth_controller.dart';
 import 'signature_pad.dart';
 
@@ -161,6 +162,16 @@ class _FormScreenState extends State<FormScreen> {
       }
       if (!quiet) _toast('Kaydedildi');
       return true;
+    } on ApiException catch (caught) {
+      if (!mounted) return false;
+      if (caught.isConflict) {
+        // The office won the race: show its record next to the worker's
+        // values, let him pick per field, retry with the fresh version.
+        await _resolveConflict(caught);
+        return false;
+      }
+      setState(() => _error = caught.toString());
+      return false;
     } on Exception catch (caught) {
       if (!mounted) return false;
       setState(() => _error = caught.toString());
@@ -209,6 +220,112 @@ class _FormScreenState extends State<FormScreen> {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
+
+  /// The live 409 path (issue #16): the server sent back its current record
+  /// in `error.details.current`. Show only the fields that actually differ —
+  /// when nothing differs the retry happens silently, so a plain version bump
+  /// costs the worker no taps — then save again against the fresh `write_date`.
+  Future<void> _resolveConflict(ApiException error) async {
+    final current = error.details?['current'];
+    if (current is! Map) {
+      // No office record to compare against: keep the old visible error.
+      if (mounted) setState(() => _error = error.message);
+      return;
+    }
+    final server = FormDetail.fromJson(current.cast<String, dynamic>());
+    final serverStatus = current['status'] is String
+        ? current['status'] as String
+        : null;
+
+    final rows = <_ConflictRow>[];
+    for (final spec in _visibleFields) {
+      final mine = _mineValue(spec);
+      final office = _officeValue(spec, server);
+      if (mine != office) {
+        rows.add(
+          _ConflictRow(
+            name: spec.name,
+            label: spec.label,
+            mine: mine,
+            office: office,
+          ),
+        );
+      }
+    }
+    if (!mounted) return;
+
+    Set<String> takeOffice = const {};
+    if (rows.isNotEmpty) {
+      final picked = await showModalBottomSheet<Set<String>>(
+        context: context,
+        isScrollControlled: true,
+        builder: (context) => _ConflictSheet(rows: rows),
+      );
+      if (picked == null) {
+        // Dismissed without deciding: the form stays as typed, but say why
+        // the save did not go through.
+        if (mounted) setState(() => _error = error.message);
+        return;
+      }
+      takeOffice = picked;
+    }
+
+    // Apply the per-field choices into the live form state, then take the
+    // office version (and status, when it sent one) so the retry passes the
+    // optimistic-lock check. Typed lines are the worker's edits: a line-level
+    // merge is out of scope here (issue text), field values decide the form.
+    for (final name in takeOffice) {
+      final spec = _visibleFields.firstWhere((s) => s.name == name);
+      final raw = server.values[name];
+      if (_isText(spec)) {
+        _controllers[name]?.text = plainText(raw);
+      } else if (spec.type == 'selection') {
+        _selections[name] = raw is String ? raw : '';
+      } else if (spec.type == 'boolean') {
+        _values[name] = raw == true;
+      } else if (spec.isRelation) {
+        _values[name] = raw;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _form = _form!.copyWith(
+        writeDate: server.writeDate ?? error.details?['write_date'] as String?,
+        status: serverStatus,
+      );
+    });
+    await _save();
+  }
+
+  /// The worker's current on-screen value for a field, as display text.
+  String _mineValue(FormFieldSpec spec) {
+    if (_isText(spec)) {
+      return (_controllers[spec.name]?.text ?? '').trim();
+    }
+    if (spec.type == 'selection') {
+      return _selectionLabel(spec, _selections[spec.name] ?? '');
+    }
+    if (spec.type == 'boolean') {
+      return _values[spec.name] == true ? 'Evet' : 'Hayır';
+    }
+    if (spec.isRelation) return _relationLabel(_values[spec.name]);
+    return '';
+  }
+
+  /// The office's stored value for the same field, in the same shape.
+  String _officeValue(FormFieldSpec spec, FormDetail server) {
+    final raw = server.values[spec.name];
+    if (_isText(spec)) return plainText(raw).trim();
+    if (spec.type == 'selection') {
+      return _selectionLabel(spec, raw is String ? raw : '');
+    }
+    if (spec.type == 'boolean') return raw == true ? 'Evet' : 'Hayır';
+    if (spec.isRelation) return _relationLabel(raw);
+    return '';
+  }
+
+  String _selectionLabel(FormFieldSpec spec, String key) =>
+      spec.selection[key] ?? key;
 
   Future<void> _captureSignature() async {
     final form = _form;
@@ -712,6 +829,145 @@ class _LookupDialogState extends State<_LookupDialog> {
           child: const Text('Vazgeç'),
         ),
       ],
+    );
+  }
+}
+
+class _ConflictRow {
+  const _ConflictRow({
+    required this.name,
+    required this.label,
+    required this.mine,
+    required this.office,
+  });
+
+  final String name;
+  final String label;
+  final String mine;
+  final String office;
+}
+
+/// Issue #16: the office edited the record while the worker typed. One row
+/// per field that actually differs, with a single tap choosing whose value
+/// survives. Defaults to the worker's own input — the common case is that
+/// the office touched something unrelated.
+class _ConflictSheet extends StatefulWidget {
+  const _ConflictSheet({required this.rows});
+
+  final List<_ConflictRow> rows;
+
+  @override
+  State<_ConflictSheet> createState() => _ConflictSheetState();
+}
+
+class _ConflictSheetState extends State<_ConflictSheet> {
+  /// Field names the worker chose to take from the office.
+  final Set<String> _takeOffice = {};
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.merge_type,
+                    color: theme.colorScheme.primary,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Ofisle çakışma',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Sen düzeltirken ofis kaydı değiştirmiş. Alan alan hangi '
+                'değerin kalacağına karar ver.',
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final row in widget.rows)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(row.label, style: theme.textTheme.titleSmall),
+                            _ValueChoice(
+                              who: 'Benimki',
+                              value: row.mine,
+                              selected: !_takeOffice.contains(row.name),
+                              onTap: () =>
+                                  setState(() => _takeOffice.remove(row.name)),
+                            ),
+                            _ValueChoice(
+                              who: 'Ofisinki',
+                              value: row.office,
+                              selected: _takeOffice.contains(row.name),
+                              onTap: () =>
+                                  setState(() => _takeOffice.add(row.name)),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.of(context).pop(Set<String>.from(_takeOffice)),
+                child: const Text('Seçilenlerle kaydet'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ValueChoice extends StatelessWidget {
+  const _ValueChoice({
+    required this.who,
+    required this.value,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String who;
+  final String value;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      dense: true,
+      contentPadding: const EdgeInsets.only(left: 4),
+      leading: Icon(
+        selected ? Icons.radio_button_checked : Icons.radio_button_off,
+        size: 20,
+        color: selected ? Theme.of(context).colorScheme.primary : null,
+      ),
+      title: Text('$who: ${value.isEmpty ? '—' : value}'),
+      onTap: onTap,
     );
   }
 }

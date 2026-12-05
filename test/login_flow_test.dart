@@ -32,9 +32,17 @@ class FakeApi implements MobileApiBase {
   /// Slows writes down so a concurrent-flush test can overlap two runs.
   Duration writeDelay = Duration.zero;
 
+  /// When true, [writeFailure] fires once and the next write succeeds —
+  /// used by the conflict-resolution flow that retries after picking.
+  bool oneShotFailure = false;
+
   Future<void> _write() async {
     if (writeDelay > Duration.zero) await Future<void>.delayed(writeDelay);
-    if (writeFailure != null) throw writeFailure!;
+    if (writeFailure != null) {
+      final failure = writeFailure!;
+      if (oneShotFailure) writeFailure = null;
+      throw failure;
+    }
   }
 
   @override

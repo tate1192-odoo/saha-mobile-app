@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/form_models.dart';
+import '../../core/api/mobile_api.dart';
 import '../../core/api/models.dart';
 import '../auth/auth_controller.dart';
 import '../forms/form_screen.dart';
@@ -86,6 +87,17 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       if (!mounted) return;
       setState(() => _job = result.job);
       if (result.message != null) _toast(result.message!);
+    } on ApiException catch (caught) {
+      if (!mounted) return;
+      if (caught.isConflict) {
+        // The office changed the job meanwhile (issue #16): show its message,
+        // reload the truth, and let the worker tap the action again — the
+        // only retry path that keeps their intent one tap away.
+        _toast('${caught.message} Sayfa yenilendi, tekrar dokun.');
+        await _load();
+      } else {
+        _toast(caught.toString());
+      }
     } on Exception catch (caught) {
       if (!mounted) return;
       _toast(caught.toString());
