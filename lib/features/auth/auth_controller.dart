@@ -55,7 +55,7 @@ class AuthController extends ChangeNotifier {
   bool get restoring => _restoring;
   bool get isSignedIn => _session != null;
 
-  /// Writes still waiting for the network.
+  /// Writes still waiting for the network, for the signed-in worker only.
   int get pendingCount => _pending;
 
   /// Last server the user signed in to, so the field does not start empty.
@@ -80,7 +80,7 @@ class AuthController extends ChangeNotifier {
     _session = await store.read();
     if (_session != null) {
       _api = apiFactory(_session!.baseUrl, _session!.database);
-      _pending = await outbox.count();
+      _pending = await outbox.count(userId: _session!.user.id);
     }
     _restoring = false;
     notifyListeners();
@@ -109,7 +109,7 @@ class AuthController extends ChangeNotifier {
       _api = api;
       _session = session;
       await store.write(session);
-      _pending = await outbox.count();
+      _pending = await outbox.count(userId: session.user.id);
       return true;
     } on ApiException catch (caught) {
       _error = caught.message;
@@ -122,34 +122,93 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    final session = _session;
+    final api = _api;
     _session = null;
     _api = null;
+    _pending = 0;
     await store.clear();
     notifyListeners();
+    // Revoke server-side too. Best effort: the local session is already gone
+    // even when there is no signal. The outbox keeps the worker's writes
+    // user-scoped, so they wait for that worker instead of leaking to the next.
+    if (session == null || api == null) return;
+    try {
+      await api.logout(
+        token: session.accessToken,
+        refreshToken: session.refreshToken,
+      );
+    } on ApiException {
+      // Nothing else to do; the token expires on its own.
+    }
   }
 
   /// API bound to the current session; null when signed out.
   MobileApiBase? get api => _api;
 
-  Future<JobPage> jobs({String? status}) async {
-    final (session, api) = _bound();
-    return api.jobs(token: session.accessToken, status: status);
+  /// Rotates the token pair using the stored refresh token (12h access /
+  /// 30d refresh on the server, with rotation). MobileApi keeps the pinned
+  /// database on the new Session.
+  Future<bool> _refresh() async {
+    final session = _session;
+    final api = _api;
+    if (session == null || api == null || session.refreshToken.isEmpty) {
+      return false;
+    }
+    try {
+      final fresh = await api.refresh(refreshToken: session.refreshToken);
+      _session = fresh;
+      await store.write(fresh);
+      notifyListeners();
+      return true;
+    } on ApiException {
+      return false;
+    }
   }
 
-  Future<Job> jobDetail(int jobId) async {
+  /// Every authenticated call goes through here: a 401 refreshes the session
+  /// and retries once, so an expired token never becomes a dead end (and never
+  /// causes a queued write to be dropped).
+  Future<T> _call<T>(
+    Future<T> Function(Session session, MobileApiBase api) body,
+  ) async {
     final (session, api) = _bound();
-    return api.jobDetail(token: session.accessToken, jobId: jobId);
+    try {
+      return await body(session, api);
+    } on ApiException catch (caught) {
+      if (!caught.isUnauthorized || !await _refresh()) rethrow;
+      final (fresh, api2) = _bound();
+      return await body(fresh, api2);
+    }
   }
 
-  Future<List<FormSummary>> jobForms(int jobId) async {
-    final (session, api) = _bound();
-    return api.jobForms(token: session.accessToken, jobId: jobId);
-  }
+  Future<JobPage> jobs({
+    String? status,
+    int page = 1,
+    int pageSize = 20,
+  }) => _call(
+    (session, api) => api.jobs(
+      token: session.accessToken,
+      status: status,
+      page: page,
+      pageSize: pageSize,
+    ),
+  );
 
-  Future<FormDetail> formDetail(int formId) async {
-    final (session, api) = _bound();
-    return api.formDetail(token: session.accessToken, formId: formId);
-  }
+  Future<Job> jobDetail(int jobId) => _call(
+    (session, api) =>
+        api.jobDetail(token: session.accessToken, jobId: jobId),
+  );
+
+  Future<List<FormSummary>> jobForms(int jobId) => _call(
+    (session, api) =>
+        api.jobForms(token: session.accessToken, jobId: jobId),
+  );
+
+  Future<FormDetail> formDetail(int formId) => _call(
+    (session, api) =>
+        api.formDetail(token: session.accessToken, formId: formId),
+  );
 
   /// Saves the form, or parks it in the outbox when the phone has no signal.
   Future<FormSaveResult> saveForm(
@@ -157,69 +216,111 @@ class AuthController extends ChangeNotifier {
     Map<String, dynamic> values,
     List<Map<String, dynamic>>? lines,
   ) async {
-    final (session, api) = _bound();
     try {
-      final form = await api.saveForm(
-        token: session.accessToken,
-        formId: formId,
-        values: values,
-        lines: lines,
+      final form = await _call(
+        (session, api) => api.saveForm(
+          token: session.accessToken,
+          formId: formId,
+          values: values,
+          lines: lines,
+        ),
       );
       return FormSaveResult(form: form);
     } on ApiException catch (caught) {
       if (!caught.isOffline) rethrow;
-      await outbox.add(OutboxKind.formSave, formId, {
-        'values': values,
-        'lines': ?lines,
-      });
+      await outbox.add(
+        OutboxKind.formSave,
+        formId,
+        {'values': values, 'lines': ?lines},
+        userId: _session!.user.id,
+      );
       await _refreshPending();
       return const FormSaveResult(queued: true);
     }
   }
 
-  Future<void> signForm({
+  /// Returns true when the signature reached the server, false when queued.
+  Future<bool> signForm({
     required int formId,
     required String kind,
     required String name,
     required String imageBase64,
   }) async {
-    final (session, api) = _bound();
-    await api.signForm(
-      token: session.accessToken,
-      formId: formId,
-      kind: kind,
-      name: name,
-      imageBase64: imageBase64,
-    );
+    try {
+      await _call(
+        (session, api) => api.signForm(
+          token: session.accessToken,
+          formId: formId,
+          kind: kind,
+          name: name,
+          imageBase64: imageBase64,
+        ),
+      );
+      return true;
+    } on ApiException catch (caught) {
+      if (!caught.isOffline) rethrow;
+      await outbox.add(
+        OutboxKind.formSignature,
+        formId,
+        {'kind': kind, 'name': name, 'image': imageBase64},
+        userId: _session!.user.id,
+      );
+      await _refreshPending();
+      return false;
+    }
   }
 
-  Future<FormDetail> completeForm(int formId) async {
-    final (session, api) = _bound();
-    return api.completeForm(token: session.accessToken, formId: formId);
+  /// Returns null when the completion itself had to be queued. The queued
+  /// save/signature before it are replayed first, so the server sees the
+  /// signatures before completeForm checks them.
+  Future<FormDetail?> completeForm(int formId) async {
+    try {
+      return await _call(
+        (session, api) =>
+            api.completeForm(token: session.accessToken, formId: formId),
+      );
+    } on ApiException catch (caught) {
+      if (!caught.isOffline) rethrow;
+      await outbox.add(
+        OutboxKind.formComplete,
+        formId,
+        <String, dynamic>{},
+        userId: _session!.user.id,
+      );
+      await _refreshPending();
+      return null;
+    }
   }
 
-  Future<List<MapEntry<int, String>>> lookup(String model, String query) async {
-    final (session, api) = _bound();
-    return api.lookup(token: session.accessToken, model: model, query: query);
-  }
+  Future<List<MapEntry<int, String>>> lookup(String model, String query) =>
+      _call(
+        (session, api) => api.lookup(
+          token: session.accessToken,
+          model: model,
+          query: query,
+        ),
+      );
 
   /// Changes the job status; without a signal the change is queued and the
   /// card is updated locally so the worker sees his tap registered.
   Future<StatusResult> setJobStatus(Job job, String status) async {
-    final (session, api) = _bound();
     try {
-      final updated = await api.updateJobStatus(
-        token: session.accessToken,
-        jobId: job.id,
-        status: status,
+      final updated = await _call(
+        (session, api) => api.updateJobStatus(
+          token: session.accessToken,
+          jobId: job.id,
+          status: status,
+        ),
       );
       return StatusResult(job: updated);
     } on ApiException catch (caught) {
       if (!caught.isOffline) rethrow;
-      await outbox.add(OutboxKind.jobStatus, job.id, {
-        'status': status,
-        'reference': job.reference,
-      });
+      await outbox.add(
+        OutboxKind.jobStatus,
+        job.id,
+        {'status': status, 'reference': job.reference},
+        userId: _session!.user.id,
+      );
       await _refreshPending();
       return StatusResult(
         job: job.copyWith(status: status),
@@ -237,8 +338,21 @@ class AuthController extends ChangeNotifier {
     if (session == null || api == null || _pending == 0) {
       return OutboxReport(pending: _pending);
     }
-    final report = await outbox.flush(api, session.accessToken);
-    _pending = report.pending;
+    var report = await outbox.flush(
+      api,
+      session.accessToken,
+      userId: session.user.id,
+    );
+    // A 401 stops the replay with the queue intact; refresh and try once more.
+    if (report.unauthorized && await _refresh()) {
+      final fresh = _session!;
+      report = await outbox.flush(
+        api,
+        fresh.accessToken,
+        userId: fresh.user.id,
+      );
+    }
+    _pending = await outbox.count(userId: session.user.id);
     notifyListeners();
     return report;
   }
@@ -253,7 +367,10 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> _refreshPending() async {
-    _pending = await outbox.count();
+    final session = _session;
+    _pending = session == null
+        ? 0
+        : await outbox.count(userId: session.user.id);
     notifyListeners();
   }
 }

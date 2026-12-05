@@ -19,6 +19,14 @@ class ApiException implements Exception {
   /// The request never reached the server: no signal, DNS down, timeout.
   /// Safe to queue and replay; anything else was answered by Odoo.
   bool get isOffline => code == 'NETWORK';
+
+  /// The bearer token expired or was revoked. Refreshing the session may fix
+  /// it; a queued write must never be dropped for this reason.
+  bool get isUnauthorized => status == 401;
+
+  /// The server answered "no" but the reason can go away on its own: auth,
+  /// request timeout or rate limiting. Keep the write and retry later.
+  bool get isTransient => status == 401 || status == 408 || status == 429;
 }
 
 /// Every call the app makes against the Odoo module `field_operation_mobile`.
@@ -33,6 +41,15 @@ abstract class MobileApiBase {
     required String login,
     required String password,
     String deviceName,
+  });
+
+  /// Rotates the token pair using the stored refresh token.
+  Future<Session> refresh({required String refreshToken});
+
+  /// Revokes both tokens server-side on sign out.
+  Future<void> logout({
+    required String token,
+    required String refreshToken,
   });
 
   Future<JobPage> jobs({
@@ -107,6 +124,11 @@ class MobileApi implements MobileApiBase {
     return cleaned;
   }
 
+  /// Field networks stall instead of failing. Without a bound, a hanging
+  /// request never becomes a NETWORK error and the write never reaches the
+  /// offline queue.
+  static const _requestTimeout = Duration(seconds: 20);
+
   Uri _uri(String path) => Uri.parse('$baseUrl/api/mobile/v1$path');
 
   Map<String, String> _headers(String? token) => {
@@ -162,6 +184,30 @@ class MobileApi implements MobileApiBase {
       body: {'login': login, 'password': password, 'device_name': deviceName},
     );
     return Session.fromJson(baseUrl, data, database: database);
+  }
+
+  @override
+  Future<Session> refresh({required String refreshToken}) async {
+    final data = await _send(
+      'POST',
+      '/auth/refresh',
+      body: {'refresh_token': refreshToken},
+    );
+    // Keep the database: the refreshed pair must stay on the same tenant.
+    return Session.fromJson(baseUrl, data, database: database);
+  }
+
+  @override
+  Future<void> logout({
+    required String token,
+    required String refreshToken,
+  }) async {
+    await _send(
+      'POST',
+      '/auth/logout',
+      token: token,
+      body: {'refresh_token': refreshToken},
+    );
   }
 
   @override
@@ -305,12 +351,16 @@ class MobileApi implements MobileApiBase {
     late http.Response response;
     try {
       response = method == 'GET'
-          ? await _client.get(uri, headers: headers)
-          : await _client.post(
-              uri,
-              headers: headers,
-              body: jsonEncode(body ?? {}),
-            );
+          ? await _client
+                .get(uri, headers: headers)
+                .timeout(_requestTimeout)
+          : await _client
+                .post(
+                  uri,
+                  headers: headers,
+                  body: jsonEncode(body ?? {}),
+                )
+                .timeout(_requestTimeout);
     } on Exception {
       throw ApiException(
         'NETWORK',

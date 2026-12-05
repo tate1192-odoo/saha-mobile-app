@@ -28,6 +28,10 @@ class _JobsScreenState extends State<JobsScreen> {
   List<Job> _jobs = const [];
   String? _error;
   bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMore = false;
+  int _page = 1;
+  final ScrollController _scroll = ScrollController();
 
   /// Jobs whose status change is still sitting in the outbox.
   final Set<int> _queued = {};
@@ -35,26 +39,69 @@ class _JobsScreenState extends State<JobsScreen> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scroll.position.extentAfter < 240 &&
+        _hasMore &&
+        !_loadingMore &&
+        !_loading) {
+      _loadMore();
+    }
   }
 
   Future<void> _load() async {
     setState(() {
       _loading = true;
       _error = null;
+      _page = 1;
+      _hasMore = false;
     });
     // Anything tapped without signal goes out first, so the list that follows
     // shows the server's truth rather than an optimistic local state.
     await _flush(quiet: true);
     try {
-      final page = await widget.auth.jobs();
+      final page = await widget.auth.jobs(page: 1);
       if (!mounted) return;
-      setState(() => _jobs = page.jobs);
+      setState(() {
+        _jobs = page.jobs;
+        _hasMore = page.hasMore;
+      });
     } on Exception catch (caught) {
       if (!mounted) return;
       setState(() => _error = caught.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// The server paginates /jobs; without this a worker with more than 20 open
+  /// jobs never sees the rest of the list.
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final next = _page + 1;
+      final page = await widget.auth.jobs(page: next);
+      if (!mounted) return;
+      setState(() {
+        _page = next;
+        _jobs = [..._jobs, ...page.jobs];
+        _hasMore = page.hasMore;
+      });
+    } on Exception catch (caught) {
+      if (mounted) _toast(caught.toString());
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
     }
   }
 
@@ -173,16 +220,33 @@ class _JobsScreenState extends State<JobsScreen> {
     }
 
     return ListView.separated(
+      controller: _scroll,
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-      itemCount: _jobs.length,
+      itemCount: _jobs.length + (_hasMore ? 1 : 0),
       separatorBuilder: (_, _) => const SizedBox(height: 12),
-      itemBuilder: (context, index) => _JobCard(
-        job: _jobs[index],
-        queued: _queued.contains(_jobs[index].id),
-        onStart: () => _setStatus(_jobs[index], 'progress'),
-        onDone: () => _setStatus(_jobs[index], 'done'),
-        onOpen: () => _openJob(_jobs[index]),
-      ),
+      itemBuilder: (context, index) {
+        if (index >= _jobs.length) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Center(
+              child: _loadingMore
+                  ? const CircularProgressIndicator()
+                  : TextButton(
+                      onPressed: _loadMore,
+                      child: const Text('Daha fazla yükle'),
+                    ),
+            ),
+          );
+        }
+        final job = _jobs[index];
+        return _JobCard(
+          job: job,
+          queued: _queued.contains(job.id),
+          onStart: () => _setStatus(job, 'progress'),
+          onDone: () => _setStatus(job, 'done'),
+          onOpen: () => _openJob(job),
+        );
+      },
     );
   }
 }

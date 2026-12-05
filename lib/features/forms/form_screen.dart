@@ -102,7 +102,12 @@ class _FormScreenState extends State<FormScreen> {
       spec.type == 'text' ||
       spec.type == 'html' ||
       spec.type == 'integer' ||
-      spec.type == 'float';
+      spec.type == 'float' ||
+      spec.type == 'date' ||
+      spec.type == 'datetime';
+
+  bool _isDate(FormFieldSpec spec) =>
+      spec.type == 'date' || spec.type == 'datetime';
 
   List<FormFieldSpec> get _visibleFields =>
       (_form?.fields ?? const <FormFieldSpec>[])
@@ -121,6 +126,11 @@ class _FormScreenState extends State<FormScreen> {
         values[spec.name] = _values[spec.name] == true;
       } else if (spec.type == 'selection') {
         values[spec.name] = _selections[spec.name] ?? '';
+      } else if (spec.isRelation) {
+        // The server returns many2one as {id, name} and many2many as a list
+        // of them; form_save accepts both shapes back.
+        final value = _values[spec.name];
+        if (value != null) values[spec.name] = value;
       }
     }
     return values;
@@ -160,22 +170,32 @@ class _FormScreenState extends State<FormScreen> {
   }
 
   Future<void> _complete() async {
-    // A queued save would make "Tamamla" report success while the office still
-    // sees the old form: say it plainly instead.
-    final saved = await _save(quiet: true);
-    if (!saved || !mounted) {
-      _toast('Form sunucuya ulaşmadı. Tamamlamak için bağlantı gerekiyor.');
-      return;
-    }
     setState(() => _busy = true);
     try {
+      // Save first so the values reach the office before "completed". When
+      // offline both the save and the completion are queued in this order.
+      await _save(quiet: true);
+      if (!mounted) return;
+      // A non-offline save failure is already in _error: do not claim success.
+      if (_error != null) {
+        _toast('Form kaydedilemedi: $_error');
+        return;
+      }
+      setState(() => _busy = true);
       final form = await widget.auth.completeForm(widget.formId);
       if (!mounted) return;
+      if (form == null) {
+        _toast(
+          'Bağlantı yok. Form cihazda saklandı, bağlantı gelince tamamlanacak.',
+        );
+        return;
+      }
       setState(() => _form = form);
       _toast('Form tamamlandı, ofise düştü');
     } on Exception catch (caught) {
       if (!mounted) return;
       setState(() => _error = caught.toString());
+      _toast(caught.toString());
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -198,15 +218,28 @@ class _FormScreenState extends State<FormScreen> {
         ),
         child: _SignatureSheet(
           onSigned: (kind, name, image) async {
-            await widget.auth.signForm(
-              formId: form.id,
-              kind: kind,
-              name: name,
-              imageBase64: base64Encode(image),
-            );
-            if (!context.mounted) return;
-            Navigator.of(context).pop();
-            await _load();
+            try {
+              final sent = await widget.auth.signForm(
+                formId: form.id,
+                kind: kind,
+                name: name,
+                imageBase64: base64Encode(image),
+              );
+              if (!context.mounted) return;
+              Navigator.of(context).pop();
+              if (sent) {
+                await _load();
+              } else {
+                _toast(
+                  'Bağlantı yok. İmza cihazda saklandı, bağlantı gelince gönderilecek.',
+                );
+              }
+            } on Exception catch (caught) {
+              if (!context.mounted) return;
+              // Do not let a failed signature escape as an unhandled async
+              // error: keep the sheet open and tell the worker what happened.
+              _toast(caught.toString());
+            }
           },
         ),
       ),
@@ -321,13 +354,31 @@ class _FormScreenState extends State<FormScreen> {
       );
     }
     if (spec.isRelation) {
-      final raw = _form?.values[spec.name];
-      final label = raw is Map ? '${raw['name']}' : (raw?.toString() ?? '');
+      final label = _relationLabel(_values[spec.name]);
       return ListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(spec.label),
         subtitle: Text(label.isEmpty ? '-' : label),
-        trailing: const Icon(Icons.lock_outline, size: 16),
+        trailing: Icon(
+          readonly ? Icons.lock_outline : Icons.search,
+          size: 16,
+        ),
+        onTap: readonly ? null : () => _pickMainRelation(spec),
+      );
+    }
+    if (_isDate(spec)) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: _controllers[spec.name],
+          readOnly: true,
+          onTap: readonly ? null : () => _pickDate(spec),
+          decoration: InputDecoration(
+            labelText: spec.label,
+            border: const OutlineInputBorder(),
+            suffixIcon: const Icon(Icons.calendar_today_outlined, size: 18),
+          ),
+        ),
       );
     }
     return Padding(
@@ -345,6 +396,54 @@ class _FormScreenState extends State<FormScreen> {
         ),
       ),
     );
+  }
+
+  String _relationLabel(dynamic raw) {
+    if (raw is Map) return '${raw['name'] ?? ''}';
+    if (raw is List) {
+      return raw
+          .map((item) => item is Map ? '${item['name'] ?? ''}' : '$item')
+          .where((text) => text.isNotEmpty)
+          .join(', ');
+    }
+    return raw?.toString() ?? '';
+  }
+
+  Future<void> _pickMainRelation(FormFieldSpec spec) async {
+    final picked = await _pickRelation(context, spec, widget.auth);
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (spec.type == 'many2many') {
+        final current = _values[spec.name];
+        final list = current is List
+            ? List<dynamic>.from(current)
+            : <dynamic>[];
+        if (!list.any((item) => item is Map && item['id'] == picked['id'])) {
+          list.add(picked);
+        }
+        _values[spec.name] = list;
+      } else {
+        _values[spec.name] = picked;
+      }
+    });
+  }
+
+  Future<void> _pickDate(FormFieldSpec spec) async {
+    final initial =
+        DateTime.tryParse(_controllers[spec.name]?.text ?? '') ??
+        DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    final controller = _controllers[spec.name];
+    if (picked == null || !mounted || controller == null) return;
+    final day = picked.toIso8601String().substring(0, 10);
+    setState(() {
+      controller.text = spec.type == 'datetime' ? '$day 00:00:00' : day;
+    });
   }
 
   Widget _buildLines(FormLines lines) {

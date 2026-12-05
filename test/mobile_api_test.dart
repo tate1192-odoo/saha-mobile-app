@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:saha_mobile_app/core/api/mobile_api.dart';
+import 'package:saha_mobile_app/core/api/models.dart';
 
 const _loginBody = {
   'ok': true,
@@ -355,6 +356,85 @@ void main() {
           isA<ApiException>().having((error) => error.code, 'code', 'NETWORK'),
         ),
       );
+    });
+
+    test('refresh rotates the pair and logout revokes both', () async {
+      final calls = <String>[];
+      final api = MobileApi(
+        baseUrl: 'https://test.uzmantem.com',
+        client: MockClient((request) async {
+          calls.add('${request.method} ${request.url.path}');
+          return _json(_loginBody);
+        }),
+      );
+
+      final session = await api.refresh(refreshToken: 'refresh-1');
+      expect(session.accessToken, 'access-1');
+      expect(session.refreshToken, 'refresh-1');
+      expect(session.baseUrl, 'https://test.uzmantem.com');
+
+      await api.logout(token: 'access-1', refreshToken: 'refresh-1');
+
+      expect(calls, [
+        'POST /api/mobile/v1/auth/refresh',
+        'POST /api/mobile/v1/auth/logout',
+      ]);
+    });
+
+    test('a 401 is transient and must never drop a queued write', () async {
+      final api = MobileApi(
+        baseUrl: 'https://test.uzmantem.com',
+        client: MockClient(
+          (request) async => _json({
+            'ok': false,
+            'error': {
+              'code': 'UNAUTHORIZED',
+              'message': 'Oturum geçersiz veya süresi dolmuş.',
+            },
+          }, 401),
+        ),
+      );
+
+      await expectLater(
+        api.jobs(token: 'expired'),
+        throwsA(
+          isA<ApiException>()
+              .having((error) => error.isUnauthorized, 'isUnauthorized', isTrue)
+              .having((error) => error.isTransient, 'isTransient', isTrue),
+        ),
+      );
+    });
+  });
+
+  group('Server timestamps', () {
+    test('a naive Odoo datetime is UTC, not device local time', () {
+      // fields.Datetime.to_string has no Z; parsing it as local shifted every
+      // start/end by the UTC offset on the device.
+      final parsed = parseServerDate('2026-12-05 09:00:00');
+      expect(parsed, isNotNull);
+      expect(parsed!.toUtc(), DateTime.utc(2026, 12, 5, 9));
+
+      expect(
+        parseServerDate('2026-12-05T09:00:00Z')!.toUtc(),
+        DateTime.utc(2026, 12, 5, 9),
+      );
+      expect(
+        parseServerDate('2026-12-05T09:00:00+03:00')!.toUtc(),
+        DateTime.utc(2026, 12, 5, 6),
+      );
+      expect(parseServerDate(null), isNull);
+      expect(parseServerDate(''), isNull);
+    });
+
+    test('Job.fromJson uses the UTC-aware parser', () {
+      final job = Job.fromJson(const {
+        'id': 5,
+        'reference': 'FO/5',
+        'subject': 'x',
+        'status': 'planned',
+        'start': '2026-12-05 09:00:00',
+      });
+      expect(job.start?.toUtc(), DateTime.utc(2026, 12, 5, 9));
     });
   });
 }

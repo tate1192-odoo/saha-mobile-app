@@ -19,8 +19,36 @@ class FakeApi implements MobileApiBase {
   /// Set to make every write fail, to exercise the offline queue.
   ApiException? writeFailure;
 
+  int refreshCalls = 0;
+  int logoutCalls = 0;
+  ApiException? refreshFailure;
+
   @override
   Future<List<String>> databases() async => databasesResult;
+
+  @override
+  Future<Session> refresh({required String refreshToken}) async {
+    refreshCalls += 1;
+    if (refreshFailure != null) throw refreshFailure!;
+    return const Session(
+      baseUrl: 'https://test.uzmantem.com',
+      accessToken: 'access-2',
+      refreshToken: 'refresh-2',
+      user: ApiUser(
+        id: 1,
+        name: 'Saha Personeli',
+        login: 'worker@example.com',
+      ),
+    );
+  }
+
+  @override
+  Future<void> logout({
+    required String token,
+    required String refreshToken,
+  }) async {
+    logoutCalls += 1;
+  }
 
   @override
   Future<Session> login({
@@ -136,6 +164,7 @@ class FakeApi implements MobileApiBase {
     required String name,
     required String imageBase64,
   }) async {
+    if (writeFailure != null) throw writeFailure!;
     signedKinds.add(kind);
   }
 
@@ -143,7 +172,10 @@ class FakeApi implements MobileApiBase {
   Future<FormDetail> completeForm({
     required String token,
     required int formId,
-  }) async => form;
+  }) async {
+    if (writeFailure != null) throw writeFailure!;
+    return form;
+  }
 
   @override
   Future<List<MapEntry<int, String>>> lookup({
