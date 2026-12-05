@@ -47,10 +47,13 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.SAHA_KEYSTORE_B64 }}
 
-      - name: Debug APK derlemesi
+      # Telefonun indirdigi APK kucuk olmali: debug APK 3 ABI + JIT icerdigi icin
+      # ~162MB, saha hattinda indirme yarida dusuyordu. Release + tek ABI ~25MB.
+      - name: APK derlemesi (release, arm64)
         run: |
           VC=$(git rev-list --count HEAD)
-          flutter build apk --debug --build-name "1.0.$VC" --build-number "$VC"
+          flutter build apk --release --target-platform android-arm64 \
+            --build-name "1.0.$VC" --build-number "$VC"
         env:
           SAHA_KEYSTORE_PASSWORD: ${{ secrets.SAHA_KEYSTORE_PASSWORD }}
           SAHA_KEY_ALIAS: ${{ secrets.SAHA_KEY_ALIAS }}
@@ -59,6 +62,6 @@ jobs:
       - name: APK yükle
         uses: actions/upload-artifact@v4
         with:
-          name: saha-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: saha-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 14
