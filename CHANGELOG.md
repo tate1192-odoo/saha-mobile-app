@@ -1,5 +1,22 @@
 # Changelog
 
+## Geliştirme (1.0.0+1 sonrası)
+
+- **Android:** release APK için ana manifeste `INTERNET` izni; CI artık küçük
+  arm64 release paketi üretiyor ve `--dart-define=APP_VERSION` ile sürüm
+  numarasını uygulamaya geçiriyor. Giriş ekranında kurulu sürüm görünüyor.
+- **Oturum:** `/auth/refresh` + `/auth/logout`, 401'de otomatik yenileme ve
+  tek seferlik tekrar deneme; veritabanı seçimi (`X-Odoo-Database`) korunuyor.
+- **Çevrimdışı kuyruk:** 401/408/429 artık kuyruktan düşmüyor (veri kaybı
+  düzeldi), kuyruk kullanıcıya bağlandı, eşzamanlı flush'a karşı koruma ve
+  her tekrar gönderimde `X-Client-Request-Id` idempotency anahtarı eklendi.
+  İmza ve form tamamlama da artık çevrimdışı kuyruğa giriyor.
+- **Form/iş ekranları:** ilişkisel ve tarih alanları kaydediliyor, iş listesi
+  sayfalanıyor, Odoo'nun `Z`'siz UTC tarihleri doğru okunuyor.
+- **iOS:** `CFBundleDisplayName` "Saha" ile eşitlendi; kurum içi düz HTTP Odoo
+  sunucuları için ATS istisnası eklendi.
+- **Dokümantasyon:** README gerçek duruma çekildi.
+
 ## 1.0.0+1
 
 İlk işlevsel sürüm (`main`, 9 commit / 6 PR):

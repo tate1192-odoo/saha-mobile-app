@@ -12,7 +12,8 @@ iş listesi/detayı, durum geçişleri, şema güdümlü form doldurma, imza ve
 
 - Flutter 3.50.1 / Dart 3.14 (stable), `flutter analyze` ve `flutter test` temiz
 - Platformlar: Android + iOS · Paket adı: `com.softteknik.saha`
-- 24 birim/widget testi · CI: `analyze` + `test` + APK artifact
+- Kapsamlı birim/widget testleri (`test/`) · CI: `analyze` + `test` + APK artifact
+- Giriş ekranında kurulu sürüm etiketi (`--dart-define=APP_VERSION=1.0.<commit>`)
 - Kimlik doğrulama: Odoo kullanıcısı + Bearer token. Access token 12 saat,
   refresh token 30 gün; sunucu yalnızca SHA-256 özetini saklar, istemci
   token'ları `flutter_secure_storage` (Keychain / EncryptedSharedPreferences)
@@ -30,6 +31,7 @@ iş listesi/detayı, durum geçişleri, şema güdümlü form doldurma, imza ve
 | Form tamamlama | `POST /forms/{id}/complete` |
 | Çevrimdışı kuyruk (outbox) | cihazda `shared_preferences` |
 | Açık/koyu/sistem teması, kalıcı seçim | `shared_preferences` |
+| Girişte kurulu sürüm numarası, iOS'ta düz HTTP sunucu desteği | `lib/core/version.dart`, `Info.plist` |
 
 ### Çevrimdışı davranış
 
@@ -41,9 +43,11 @@ kuyruktan düşer; 401/408/429, 5xx ve ağ hatasında kayıt korunur. Kuyruk
 kullanıcıya bağlıdır: çıkış yapıp başka bir kullanıcı giren cihazda önceki
 kullanıcının yazmaları gönderilmez.
 
-> Bilinen sınır: kuyrukta `client_uuid` / `write_date` çakışma kontrolü yok.
-> Yanıt kaybolursa tekrar gönderim ve ofis değişikliğinin ezilmesi riski vardır;
-> backend tarafında idempotency anahtarı planlanıyor.
+> Bilinen sınır: istemci her kuyruk kaydını `X-Client-Request-Id` ile
+> gönderiyor, ama backend bu anahtarı henüz kaydetmiyor ve `write_date`
+> çakışma kontrolü yok. Yanıt kaybolursa tekrar gönderim ve ofis
+> değişikliğinin ezilmesi riski tam olarak kapanmış değil; backend tarafındaki
+> idempotency/çakışma desteği ayrı bir iş.
 
 ## Mimari
 
@@ -90,11 +94,18 @@ flutter build apk --debug
 ```
 
 CI (`.github/workflows/flutter.yml`): `flutter analyze`, `flutter test`, ardından
-commit sayısından üretilen `versionCode` ile APK derleyip 14 gün artifact olarak
-yükler. Sabit imza anahtarı `SAHA_KEYSTORE_B64`, `SAHA_KEYSTORE_PASSWORD`,
-`SAHA_KEY_ALIAS`, `SAHA_KEY_PASSWORD` secret'larından gelir; tanımlı değilse
-debug anahtarıyla imzalanır (üzerine kurulum bu yüzden bozulabilir).
-Şu an CI yalnızca Android derler; iOS derlemesi/CI kontrolü yok.
+commit sayısından üretilen `versionCode` ile **release / arm64** APK derleyip
+14 gün artifact olarak yükler; aynı numara `--dart-define=APP_VERSION` ile
+uygulamaya da geçer. Sabit imza anahtarı `SAHA_KEYSTORE_B64`,
+`SAHA_KEYSTORE_PASSWORD`, `SAHA_KEY_ALIAS`, `SAHA_KEY_PASSWORD`
+secret'larından gelir; tanımlı değilse debug anahtarıyla imzalanır (üzerine
+kurulum bu yüzden bozulabilir). Şu an CI yalnızca Android derler; iOS
+derlemesi/CI kontrolü yok.
+
+iOS tarafında `Info.plist` içinde ATS genel istisnası var: sunucu adresi
+kullanıcı tarafından girildiği ve kurum içi Odoo'lar çoğunlukla düz HTTP
+kullandığı için alan bazlı istisna tanımlanamıyor. TLS destekleyen sunucularda
+`normalizeBaseUrl` zaten `https` kullanır.
 
 ## İlgili repolar
 
@@ -106,5 +117,6 @@ debug anahtarıyla imzalanır (üzerine kurulum bu yüzden bozulabilir).
 ## Eksikler / yol haritası
 
 - Foto/ek yükleme (`/media`) ve konum (`/gps/ping`): istemcide paket/uç yok
-- Kuyruk için `client_uuid` + `write_date` çakışma kontrolü (backend ile birlikte)
-- Release AAB / iOS derlemesi ve `dart format` kontrolünün CI'a eklenmesi
+- Backend'de `X-Client-Request-Id` kaydı ve `write_date` çakışma kontrolü
+  (istemci tarafı hazır, sunucu tarafı eksik)
+- Release AAB ve iOS derlemesinin CI'a eklenmesi
