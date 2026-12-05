@@ -16,6 +16,10 @@
 - **iOS:** `CFBundleDisplayName` "Saha" ile eşitlendi; kurum içi düz HTTP Odoo
   sunucuları için ATS istisnası eklendi.
 - **Dokümantasyon:** README gerçek duruma çekildi.
+- **Giriş hatırlama:** çıkış yaptıktan sonra sunucu adresi, e-posta ve
+  veritabanı boş gelmiyor; "Şifremi hatırla" işaretlenirse şifre de platform
+  keystore'unda saklanıp bir sonraki girişte otomatik dolduruluyor (Chrome
+  mantığı). Farklı sunucuya geçince hatırlanan şifre otomatik temizleniyor.
 
 ## 1.0.0+1
 

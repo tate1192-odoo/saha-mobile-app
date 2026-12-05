@@ -23,7 +23,7 @@ iş listesi/detayı, durum geçişleri, şema güdümlü form doldurma, imza ve
 
 | Özellik | Uç |
 |---|---|
-| Giriş (sunucu + e-posta + şifre), oturum geri yükleme | `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` |
+| Giriş (sunucu + e-posta + şifre), oturum geri yükleme, çıkış sonrası giriş bilgisi hatırlama ("Şifremi hatırla") | `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` |
 | İşlerim listesi, yenile, durum geçişi | `GET /jobs`, `POST /jobs/{id}/status` |
 | İş detayı: müşteri, adres, telefon, yol tarifi, ekip, işe bağlı formlar | `GET /jobs/{id}`, `GET /jobs/{id}/forms` |
 | Şemadan üretilen form: metin/sayı/seçim/boolean, satırlar, lookup | `GET /forms/{id}`, `POST /forms/{id}`, `GET /meta/lookup` |
@@ -61,7 +61,8 @@ lib/
       form_models.dart      # form şeması / değerleri
     offline/outbox.dart     # kuyruk, yeniden gönderim, kalıcı/red ayrımı
   features/
-    auth/                   # AuthController, LoginScreen, SecureSessionStore
+    auth/                   # AuthController, LoginScreen, SecureSessionStore,
+                            # SecureLoginProfileStore (hatırlanan giriş bilgileri)
     jobs/                   # JobsScreen, JobDetailScreen
     forms/                  # FormScreen, SignaturePad
   theme/                    # AppColors, AppTheme, ThemeController, ThemeButton

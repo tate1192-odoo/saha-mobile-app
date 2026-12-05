@@ -236,6 +236,16 @@ class MemoryStore implements SessionStore {
   Future<void> clear() async => value = null;
 }
 
+class MemoryProfiles implements LoginProfileStore {
+  LoginProfile? value;
+
+  @override
+  Future<LoginProfile?> read() async => value;
+
+  @override
+  Future<void> write(LoginProfile profile) async => value = profile;
+}
+
 void main() {
   testWidgets('login screen signs in and opens the job list', (tester) async {
     final api = FakeApi();
@@ -409,5 +419,174 @@ void main() {
       findsOneWidget,
     );
     expect(find.widgetWithText(TextFormField, 'Veritabanı'), findsOneWidget);
+  });
+
+  testWidgets(
+    'signing in with "remember" refills the whole form after logout',
+    (tester) async {
+      final api = FakeApi();
+      final profiles = MemoryProfiles();
+      final auth = AuthController(
+        apiFactory: (_, _) => api,
+        store: MemoryStore(),
+        profiles: profiles,
+      );
+
+      await tester.pumpWidget(SahaApp(auth: auth));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextFormField).at(0),
+        'test.uzmantem.com',
+      );
+      await tester.enterText(
+        find.byType(TextFormField).at(1),
+        'worker@example.com',
+      );
+      await tester.enterText(find.byType(TextFormField).at(2), 'gizli');
+      await tester.tap(find.text('Şifremi hatırla'));
+      await tester.tap(find.text('Giriş yap'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('İşlerim'), findsOneWidget);
+      expect(profiles.value!.rememberPassword, isTrue);
+      expect(profiles.value!.password, 'gizli');
+
+      await tester.tap(find.byTooltip('Çıkış'));
+      await tester.pumpAndSettle();
+
+      // Back on the login screen: nothing to retype.
+      expect(find.text('Sunucu adresi'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextFormField>(find.byType(TextFormField).at(0))
+            .controller
+            ?.text,
+        'https://test.uzmantem.com',
+      );
+      expect(
+        tester
+            .widget<TextFormField>(find.byType(TextFormField).at(1))
+            .controller
+            ?.text,
+        'worker@example.com',
+      );
+      expect(
+        tester
+            .widget<TextFormField>(find.byType(TextFormField).at(2))
+            .controller
+            ?.text,
+        'gizli',
+      );
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+
+      // A single tap signs back in, no database round-trip needed.
+      await tester.tap(find.text('Giriş yap'));
+      await tester.pumpAndSettle();
+      expect(find.text('İşlerim'), findsOneWidget);
+    },
+  );
+
+  testWidgets('without "remember" the password is not kept across logout', (
+    tester,
+  ) async {
+    final api = FakeApi();
+    final profiles = MemoryProfiles();
+    final auth = AuthController(
+      apiFactory: (_, _) => api,
+      store: MemoryStore(),
+      profiles: profiles,
+    );
+
+    await tester.pumpWidget(SahaApp(auth: auth));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'test.uzmantem.com',
+    );
+    await tester.enterText(
+      find.byType(TextFormField).at(1),
+      'worker@example.com',
+    );
+    await tester.enterText(find.byType(TextFormField).at(2), 'gizli');
+    await tester.tap(find.text('Giriş yap'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('İşlerim'), findsOneWidget);
+    expect(profiles.value!.rememberPassword, isFalse);
+    expect(profiles.value!.password, isNull);
+
+    await tester.tap(find.byTooltip('Çıkış'));
+    await tester.pumpAndSettle();
+
+    // Server and e-mail come back, the password stays empty.
+    expect(
+      tester
+          .widget<TextFormField>(find.byType(TextFormField).at(0))
+          .controller
+          ?.text,
+      'https://test.uzmantem.com',
+    );
+    expect(
+      tester
+          .widget<TextFormField>(find.byType(TextFormField).at(1))
+          .controller
+          ?.text,
+      'worker@example.com',
+    );
+    expect(
+      tester
+          .widget<TextFormField>(find.byType(TextFormField).at(2))
+          .controller
+          ?.text,
+      isEmpty,
+    );
+  });
+
+  testWidgets('changing the server drops the autofilled password', (
+    tester,
+  ) async {
+    final api = FakeApi();
+    final profiles = MemoryProfiles()
+      ..value = const LoginProfile(
+        server: 'https://test.uzmantem.com',
+        login: 'worker@example.com',
+        database: 'saha_demo',
+        rememberPassword: true,
+        password: 'gizli',
+      );
+    final auth = AuthController(
+      apiFactory: (_, _) => api,
+      store: MemoryStore(),
+      profiles: profiles,
+    );
+
+    await tester.pumpWidget(SahaApp(auth: auth));
+    await tester.pumpAndSettle();
+
+    // The saved login arrives filled in.
+    expect(
+      tester
+          .widget<TextFormField>(find.byType(TextFormField).at(2))
+          .controller
+          ?.text,
+      'gizli',
+    );
+
+    // A different server must not send the remembered password to it.
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'baska.sunucu.com',
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<TextFormField>(find.byType(TextFormField).at(2))
+          .controller
+          ?.text,
+      isEmpty,
+    );
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
   });
 }

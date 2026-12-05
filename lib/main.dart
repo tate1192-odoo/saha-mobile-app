@@ -20,6 +20,9 @@ void main() async {
         apiFactory: (baseUrl, database) =>
             MobileApi(baseUrl: baseUrl, database: database),
         store: SecureSessionStore(),
+        // Server, e-mail and (opt-in) password survive sign-out so the
+        // login screen opens filled in.
+        profiles: SecureLoginProfileStore(),
         // Writes tapped without signal survive a restart here.
         outbox: Outbox(PrefsOutboxStore()),
       ),

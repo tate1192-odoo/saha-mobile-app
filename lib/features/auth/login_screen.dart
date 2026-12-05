@@ -22,6 +22,14 @@ class _LoginScreenState extends State<LoginScreen> {
   final _password = TextEditingController();
   bool _obscure = true;
 
+  /// "Şifremi hatırla": the password joins the remembered profile only when
+  /// this is ticked, like a browser asking to save it.
+  bool _remember = false;
+
+  /// Server the remembered login belongs to; typing a different one drops
+  /// the autofilled password, like a browser filling only its own origin.
+  late final String _profileServer;
+
   /// Databases reported by the server for `_dbServer`; empty until asked.
   List<String> _dbs = const [];
   String? _dbServer;
@@ -35,7 +43,22 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    // Fill in whatever the last sign-in used: the worker logs out and back
+    // in without retyping, the way a browser restores a saved login.
     _server = TextEditingController(text: widget.auth.lastServer);
+    _profileServer = widget.auth.lastServer;
+    _login.text = widget.auth.lastLogin;
+    _remember = widget.auth.remembersPassword;
+    if (_remember) {
+      _password.text = widget.auth.savedPassword;
+    }
+    // The database that worked last time stays picked; asking the server
+    // again is only needed once the server field changes.
+    final database = widget.auth.lastDatabase;
+    if (database.isNotEmpty) {
+      _db = database;
+      _dbServer = widget.auth.lastServer;
+    }
   }
 
   @override
@@ -83,6 +106,7 @@ class _LoginScreenState extends State<LoginScreen> {
       login: _login.text.trim(),
       password: _password.text,
       database: _dbManual ? _dbName.text.trim() : (_db ?? ''),
+      rememberPassword: _remember,
     );
     if (!ok && mounted) {
       // "No database selected" is the one error the form can fix itself:
@@ -131,6 +155,16 @@ class _LoginScreenState extends State<LoginScreen> {
                                 _dbServer = null;
                                 _dbs = const [];
                                 _db = null;
+                              });
+                            }
+                            // The remembered password belongs to the remembered
+                            // server only: leaving it empties the field instead
+                            // of firing a stale secret at a new host.
+                            if (_profileServer.isNotEmpty &&
+                                value.trim() != _profileServer) {
+                              setState(() {
+                                _password.clear();
+                                _remember = false;
                               });
                             }
                           },
@@ -208,6 +242,26 @@ class _LoginScreenState extends State<LoginScreen> {
                               ? 'Şifre zorunlu.'
                               : null,
                           onFieldSubmitted: (_) => _submit(),
+                        ),
+                        const SizedBox(height: 4),
+                        // Chrome-style: keep the typed login for the next time,
+                        // the password only with a clear opt-in.
+                        InkWell(
+                          onTap: () => setState(() => _remember = !_remember),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Checkbox(
+                                value: _remember,
+                                onChanged: (value) =>
+                                    setState(() => _remember = value ?? false),
+                              ),
+                              Text(
+                                'Şifremi hatırla',
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                            ],
+                          ),
                         ),
                         if (error != null) ...[
                           const SizedBox(height: 16),
