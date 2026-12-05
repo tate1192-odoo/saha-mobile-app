@@ -131,6 +131,7 @@ class Job {
     this.solution = '',
     this.serviceType = '',
     this.signed = false,
+    this.writeDate,
   });
 
   final int id;
@@ -141,6 +142,10 @@ class Job {
   final DateTime? end;
   final JobCustomer? customer;
   final String? teamName;
+
+  /// Server `write_date`, kept as the raw string so it can be sent back
+  /// unchanged as `X-Expected-Write-Date` on the next write.
+  final String? writeDate;
 
   /// Only the detail endpoint sends these; the list leaves them empty.
   final String description;
@@ -166,6 +171,7 @@ class Job {
       solution: json['solution'] as String? ?? '',
       serviceType: json['type'] as String? ?? '',
       signed: json['signed'] as bool? ?? false,
+      writeDate: json['write_date'] as String?,
     );
   }
 
@@ -183,6 +189,7 @@ class Job {
       solution: solution,
       serviceType: serviceType,
       signed: signed,
+      writeDate: writeDate,
     );
   }
 

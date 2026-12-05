@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:saha_mobile_app/core/api/form_models.dart';
 import 'package:saha_mobile_app/core/api/mobile_api.dart';
 import 'package:saha_mobile_app/core/api/models.dart';
 
@@ -468,6 +469,115 @@ void main() {
         'start': '2026-12-05 09:00:00',
       });
       expect(job.start?.toUtc(), DateTime.utc(2026, 12, 5, 9));
+    });
+  });
+
+  group('Optimistic concurrency', () {
+    test('a write sends X-Expected-Write-Date only when given', () async {
+      late http.Request captured;
+      final api = MobileApi(
+        baseUrl: 'https://test.uzmantem.com',
+        client: MockClient((request) async {
+          captured = request;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'data': {
+                'id': 5,
+                'reference': 'FO/5',
+                'subject': 'x',
+                'status': 'done',
+              },
+            }),
+            200,
+          );
+        }),
+      );
+
+      await api.updateJobStatus(
+        token: 'access-1',
+        jobId: 5,
+        status: 'done',
+        expectedWriteDate: '2026-12-05 09:00:00',
+      );
+      expect(captured.headers['X-Expected-Write-Date'], '2026-12-05 09:00:00');
+
+      await api.updateJobStatus(token: 'access-1', jobId: 5, status: 'done');
+      expect(captured.headers.containsKey('X-Expected-Write-Date'), isFalse);
+    });
+
+    test('a 409 CONFLICT carries the current record in details', () async {
+      final api = MobileApi(
+        baseUrl: 'https://test.uzmantem.com',
+        client: MockClient(
+          (request) async => _json({
+            'ok': false,
+            'error': {
+              'code': 'CONFLICT',
+              'message': 'Form siz okurken ofiste değişti.',
+              'details': {
+                'write_date': '2026-12-05 10:00:00',
+                'current': {'id': 9, 'status': 'new'},
+              },
+            },
+          }, 409),
+        ),
+      );
+
+      await expectLater(
+        api.saveForm(token: 't', formId: 9, values: const {'solution': 'x'}),
+        throwsA(
+          isA<ApiException>()
+              .having((error) => error.isConflict, 'isConflict', isTrue)
+              .having((error) => error.status, 'status', 409)
+              .having(
+                (error) => error.details?['write_date'],
+                'write_date',
+                '2026-12-05 10:00:00',
+              )
+              .having(
+                (error) => (error.details?['current'] as Map)['id'],
+                'current.id',
+                9,
+              ),
+        ),
+      );
+    });
+
+    test('write_date is parsed as a raw string on jobs and forms', () {
+      final job = Job.fromJson(const {
+        'id': 5,
+        'reference': 'FO/5',
+        'subject': 'x',
+        'status': 'planned',
+        'write_date': '2026-12-05 09:00:00',
+      });
+      expect(job.writeDate, '2026-12-05 09:00:00');
+      expect(job.copyWith(status: 'progress').writeDate, '2026-12-05 09:00:00');
+
+      final form = FormDetail.fromJson(const {
+        'id': 9,
+        'reference': 'FOF-9',
+        'status': 'new',
+        'service_type': '',
+        'signed': false,
+        'customer_signed': false,
+        'staff_signed': false,
+        'fields': [],
+        'values': {},
+        'write_date': '2026-12-05 09:30:00',
+      });
+      expect(form.writeDate, '2026-12-05 09:30:00');
+
+      final summary = FormSummary.fromJson(const {
+        'id': 9,
+        'reference': 'FOF-9',
+        'status': 'new',
+        'service_type': '',
+        'signed': false,
+        'write_date': '2026-12-05 09:30:00',
+      });
+      expect(summary.writeDate, '2026-12-05 09:30:00');
     });
   });
 }

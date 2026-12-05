@@ -76,6 +76,7 @@ class FormDetail {
     required this.fields,
     required this.values,
     this.lines,
+    this.writeDate,
   });
 
   final int id;
@@ -88,6 +89,10 @@ class FormDetail {
   final List<FormFieldSpec> fields;
   final Map<String, dynamic> values;
   final FormLines? lines;
+
+  /// Server `write_date`, kept raw so it round-trips as
+  /// `X-Expected-Write-Date` on the next save/sign/complete.
+  final String? writeDate;
 
   bool get isOpen => status == 'new' || status == 'completed';
 
@@ -109,6 +114,7 @@ class FormDetail {
       lines: lines == null
           ? null
           : FormLines.fromJson(lines.cast<String, dynamic>()),
+      writeDate: json['write_date'] as String?,
     );
   }
 }
@@ -120,6 +126,7 @@ class FormSummary {
     required this.status,
     required this.serviceType,
     required this.signed,
+    this.writeDate,
   });
 
   final int id;
@@ -127,6 +134,7 @@ class FormSummary {
   final String status;
   final String serviceType;
   final bool signed;
+  final String? writeDate;
 
   factory FormSummary.fromJson(Map<String, dynamic> json) {
     return FormSummary(
@@ -135,6 +143,7 @@ class FormSummary {
       status: json['status'] as String? ?? 'new',
       serviceType: json['service_type'] as String? ?? '',
       signed: json['signed'] as bool? ?? false,
+      writeDate: json['write_date'] as String?,
     );
   }
 }

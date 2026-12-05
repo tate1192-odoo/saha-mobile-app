@@ -56,6 +56,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(api.statusCalls, 1);
+    expect(api.lastExpectedWriteDate, '2026-12-05 09:00:00');
     expect(find.text('Tamamlandı'), findsOneWidget);
     // Closed jobs are history: the action bar goes away.
     expect(find.text('Bitirdim'), findsNothing);
