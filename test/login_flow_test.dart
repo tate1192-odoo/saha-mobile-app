@@ -122,22 +122,26 @@ class FakeApi implements MobileApiBase {
     );
   }
 
+  /// Mutable so tests can inject richer payloads (contacts, address blocks);
+  /// the default keeps the shipped fixture.
+  static Job detail = const Job(
+    id: 5,
+    reference: 'FO/5',
+    subject: 'Kendi isim',
+    status: 'progress',
+    customer: JobCustomer(
+      name: 'Musteri A',
+      phone: '0212',
+      address: 'Istanbul',
+    ),
+    description: 'Klorlama yapilacak',
+    serviceType: 'pest',
+    writeDate: '2026-12-05 09:00:00',
+  );
+
   @override
   Future<Job> jobDetail({required String token, required int jobId}) async {
-    return const Job(
-      id: 5,
-      reference: 'FO/5',
-      subject: 'Kendi isim',
-      status: 'progress',
-      customer: JobCustomer(
-        name: 'Musteri A',
-        phone: '0212',
-        address: 'Istanbul',
-      ),
-      description: 'Klorlama yapilacak',
-      serviceType: 'pest',
-      writeDate: '2026-12-05 09:00:00',
-    );
+    return detail;
   }
 
   @override

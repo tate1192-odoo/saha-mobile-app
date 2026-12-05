@@ -24,6 +24,12 @@
   veritabanı boş gelmiyor; "Şifremi hatırla" işaretlenirse şifre de platform
   keystore'unda saklanıp bir sonraki girişte otomatik dolduruluyor (Chrome
   mantığı). Farklı sunucuya geçince hatırlanan şifre otomatik temizleniyor.
+- **İş bilgisi kartı:** eleman artık **Müşteri**, **Servis Adresi** ve
+  **Kontak** (ad/telefon/e-posta) bilgilerini ayrı başlıklarla görüyor.
+  `Job.fromJson` sunucunun ayrı `address` (street/district/city) ve `contact`
+  bloklarını da ayrıştırıyor; eski şekilli (`customer.address`) yanıtlar
+  çalışmaya devam ediyor. Yol tarifi koordinat varsa onu, yoksa adres
+  metnini kullanıyor; arama kontakt telefonunu tercih ediyor.
 
 ## 1.0.0+1
 
